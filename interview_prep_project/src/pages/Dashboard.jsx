@@ -6,9 +6,18 @@ import { getOverallProgress, getProgress, getSectionProgress } from '../progress
 
 const interviewTopicSections = preparationSections.filter((section) => ['OOP', 'OS', 'DBMS', 'DSA'].includes(section.id));
 
+// These are interview-question topics, which are intentionally separate from
+// the preparation-library tabs (DSA tabs there are company names).
+const interviewTopics = {
+  OOP: ['Classes', 'Inheritance', 'Polymorphism', 'Abstraction', 'Encapsulation', 'SOLID'],
+  OS: ['Overview', 'Processes', 'Threads', 'Deadlocks', 'Memory', 'Interview Questions'],
+  DBMS: ['SQL', 'Normalization', 'Indexing', 'Transactions', 'Joins', 'ER Models'],
+  DSA: []
+};
+
 const buildInitialTopicSelections = () => interviewTopicSections.reduce((accumulator, section) => {
   accumulator[section.id] = {
-    topic: section.subsections[0] || '',
+    topic: 'All',
     count: 2
   };
 
@@ -248,7 +257,7 @@ const Dashboard = () => {
           counts: questionCounts,
           topicPlan: interviewTopicSections.map((section) => ({
             subject: section.id,
-            topic: topicSelections[section.id]?.topic || section.subsections[0] || '',
+            topic: topicSelections[section.id]?.topic || 'All',
             count: Math.max(0, Math.min(subjectConfig[section.id]?.max || 10, Number(topicSelections[section.id]?.count || 0)))
           }))
         })
@@ -729,7 +738,7 @@ const Dashboard = () => {
                           <label htmlFor={`topic-${section.id}`}>Topic</label>
                           <select
                             id={`topic-${section.id}`}
-                            value={topicSelections[section.id]?.topic || section.subsections[0] || ''}
+                            value={topicSelections[section.id]?.topic || 'All'}
                             onChange={(event) => {
                               const topic = event.target.value;
                               setTopicSelections((current) => ({
@@ -741,7 +750,8 @@ const Dashboard = () => {
                               }));
                             }}
                           >
-                            {section.subsections.map((subsection) => (
+                            <option value="All">All topics</option>
+                            {(interviewTopics[section.id] || []).map((subsection) => (
                               <option key={subsection} value={subsection}>{subsection}</option>
                             ))}
                           </select>

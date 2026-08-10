@@ -1,4 +1,7 @@
 const express = require('express');
+const crypto = require('crypto');
+const fs = require('fs/promises');
+const path = require('path');
 const pool = require('../db');
 const authMiddleware = require('../middleware/authMiddleware');
 
@@ -9,6 +12,11 @@ const MATERIAL_TYPES = ['pdf', 'docx', 'ppt', 'image', 'video-link', 'website-li
 const VISIBILITIES = ['public', 'internal', 'private'];
 const JOB_STATUSES = ['pending', 'processing', 'completed', 'failed'];
 const SUBJECT_STATUSES = ['active', 'inactive'];
+const DSA_COMPANY_TABLES = {
+  Google: 'google_questions', Arista: 'arista_questions', Amazon: 'amazon_questions',
+  Flipkart: 'flipkart_questions', Apple: 'apple_questions', Meesho: 'meesho_questions',
+  Intel: 'intel_questions', Nvidia: 'nvidia_questions', Salesforce: 'salesforce_questions'
+};
 
 const parseJson = (value, fallback) => {
   if (value === null || value === undefined || value === '') {
@@ -50,6 +58,9 @@ const toInteger = (value, fallback = 0) => {
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
+const MATERIAL_UPLOAD_DIR = path.join(__dirname, '..', 'data', 'admin-uploads');
+const MAX_PDF_BYTES = 7 * 1024 * 1024;
+
 const withAdminAccess = [authMiddleware, async (req, res, next) => {
   try {
     const userResult = await pool.query('SELECT id, role, status FROM users WHERE id = $1', [req.user.id]);
@@ -75,6 +86,126 @@ const withAdminAccess = [authMiddleware, async (req, res, next) => {
 }];
 
 router.use(...withAdminAccess);
+
+// PDF uploads are kept in the same /materials directory that students use to
+// preview material. The client sends a base64 payload so no extra upload
+// middleware is required.
+router.post('/materials/upload', async (req, res) => {
+  const { fileName, dataBase64 } = req.body || {};
+  const safeName = path.basename(String(fileName || ''));
+
+  if (!safeName.toLowerCase().endsWith('.pdf') || !dataBase64) {
+    return res.status(400).json({ message: 'Please choose a PDF file.' });
+  }
+
+  const base64 = String(dataBase64).replace(/^data:application\/pdf;base64,/, '');
+  let fileBuffer;
+  try {
+    fileBuffer = Buffer.from(base64, 'base64');
+  } catch {
+    return res.status(400).json({ message: 'The PDF upload could not be read.' });
+  }
+
+  if (!fileBuffer.length || fileBuffer.length > MAX_PDF_BYTES || fileBuffer.subarray(0, 4).toString() !== '%PDF') {
+    return res.status(400).json({ message: 'Upload a valid PDF smaller than 7 MB.' });
+  }
+
+  const storedName = `${Date.now()}-${crypto.randomUUID()}-${safeName.replace(/[^a-zA-Z0-9._-]/g, '-')}`;
+  try {
+    await fs.mkdir(MATERIAL_UPLOAD_DIR, { recursive: true });
+    await fs.writeFile(path.join(MATERIAL_UPLOAD_DIR, storedName), fileBuffer, { flag: 'wx' });
+    const materialUrl = `/materials/admin-uploads/${storedName}`;
+    return res.status(201).json({
+      sourceUrl: materialUrl,
+      storageKey: materialUrl,
+      mimeType: 'application/pdf',
+      fileName: safeName
+    });
+  } catch (error) {
+    console.error(error.message);
+    return res.status(500).json({ message: 'Unable to save the PDF.' });
+  }
+});
+
+const normaliseAppearances = (appearances) => (Array.isArray(appearances) ? appearances : [])
+  .filter((appearance) => DSA_COMPANY_TABLES[appearance.company])
+  .map((appearance, index) => ({
+    company: appearance.company,
+    frequency: Number(appearance.frequency) || 0,
+    priorityOrder: Math.max(1, toInteger(appearance.priorityOrder, index + 1))
+  }));
+
+router.get('/dsa/questions', async (req, res) => {
+  try {
+    const queries = Object.entries(DSA_COMPANY_TABLES).map(([company, table]) => `
+      SELECT '${company}' AS company, q.leetcode_id, q.title, q.acceptance, q.difficulty,
+             q.problem_url, cq.frequency, cq.priority_order
+      FROM ${table} cq JOIN leetcode_questions q ON q.id = cq.question_id
+    `).join(' UNION ALL ');
+    const result = await pool.query(`${queries} ORDER BY company, priority_order`);
+    res.json({ questions: result.rows });
+  } catch (error) {
+    console.error(error.message);
+    res.status(500).json({ message: 'Unable to load DSA questions.' });
+  }
+});
+
+const saveDsaQuestion = async (req, res, isUpdate = false) => {
+  const { leetcodeId, title, difficulty, acceptance = '', problemUrl, appearances } = req.body || {};
+  const questionId = toInteger(leetcodeId);
+  const selectedAppearances = normaliseAppearances(appearances);
+  if (!questionId || !title || !difficulty || !problemUrl || !selectedAppearances.length) {
+    return res.status(400).json({ message: 'LeetCode ID, title, difficulty, link, and at least one company are required.' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const question = await client.query(`
+      INSERT INTO leetcode_questions (leetcode_id, title, acceptance, difficulty, problem_url)
+      VALUES ($1, $2, $3, $4, $5)
+      ON CONFLICT (leetcode_id) DO UPDATE SET title = EXCLUDED.title, acceptance = EXCLUDED.acceptance,
+        difficulty = EXCLUDED.difficulty, problem_url = EXCLUDED.problem_url
+      RETURNING id, leetcode_id
+    `, [questionId, title.trim(), acceptance, difficulty, problemUrl.trim()]);
+
+    if (isUpdate) {
+      await Promise.all(Object.values(DSA_COMPANY_TABLES).map((table) => client.query(`DELETE FROM ${table} WHERE question_id = $1`, [question.rows[0].id])));
+    }
+    for (const appearance of selectedAppearances) {
+      const table = DSA_COMPANY_TABLES[appearance.company];
+      await client.query(`
+        INSERT INTO ${table} (question_id, priority_order, frequency) VALUES ($1, $2, $3)
+        ON CONFLICT (question_id) DO UPDATE SET priority_order = EXCLUDED.priority_order, frequency = EXCLUDED.frequency
+      `, [question.rows[0].id, appearance.priorityOrder, appearance.frequency]);
+    }
+    await client.query('COMMIT');
+    res.status(isUpdate ? 200 : 201).json({ question: question.rows[0] });
+  } catch (error) {
+    await client.query('ROLLBACK');
+    console.error(error.message);
+    res.status(500).json({ message: 'Unable to save the DSA question.' });
+  } finally {
+    client.release();
+  }
+};
+
+router.post('/dsa/questions', (req, res) => saveDsaQuestion(req, res));
+router.put('/dsa/questions/:leetcodeId', (req, res) => {
+  req.body.leetcodeId = req.params.leetcodeId;
+  return saveDsaQuestion(req, res, true);
+});
+router.delete('/dsa/questions/:leetcodeId', async (req, res) => {
+  const leetcodeId = toInteger(req.params.leetcodeId);
+  try {
+    const result = await pool.query('DELETE FROM leetcode_questions WHERE leetcode_id = $1 RETURNING id', [leetcodeId]);
+    if (!result.rows.length) return res.status(404).json({ message: 'DSA question not found.' });
+    return res.json({ message: 'DSA question deleted.' });
+  } catch (error) {
+    console.error(error.message);
+    return res.status(500).json({ message: 'Unable to delete the DSA question.' });
+  }
+});
 
 router.get('/summary', async (req, res) => {
   try {
@@ -443,6 +574,8 @@ router.get('/materials', async (req, res) => {
 router.post('/materials', async (req, res) => {
   const {
     subjectId,
+    topic = 'General',
+    subtopic = 'General',
     title,
     description = '',
     materialType,
@@ -474,12 +607,14 @@ router.post('/materials', async (req, res) => {
     const materialResult = await client.query(
       `
         INSERT INTO study_materials (
-          subject_id, title, description, material_type, tags, difficulty, visibility, storage_key, source_url, mime_type, status, job_status, embedding_status
-        ) VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, 'active', 'pending', 'pending')
+          subject_id, topic, subtopic, title, description, material_type, tags, difficulty, visibility, storage_key, source_url, mime_type, status, job_status, embedding_status
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, 'active', 'pending', 'pending')
         RETURNING *
       `,
       [
         toInteger(subjectId),
+        String(topic || 'General').trim(),
+        String(subtopic || 'General').trim(),
         title,
         description,
         materialType,
@@ -519,6 +654,8 @@ router.put('/materials/:id', async (req, res) => {
   const materialId = toInteger(req.params.id);
   const {
     subjectId,
+    topic = 'General',
+    subtopic = 'General',
     title,
     description = '',
     materialType,
@@ -550,24 +687,28 @@ router.put('/materials/:id', async (req, res) => {
       `
         UPDATE study_materials
         SET subject_id = COALESCE($1, subject_id),
-            title = $2,
-            description = $3,
-            material_type = $4,
-            tags = $5::jsonb,
-            difficulty = $6,
-            visibility = $7,
-            storage_key = $8,
-            source_url = $9,
-            mime_type = $10,
-            status = $11,
-            job_status = $12,
-            embedding_status = $13,
+            topic = $2,
+            subtopic = $3,
+            title = $4,
+            description = $5,
+            material_type = $6,
+            tags = $7::jsonb,
+            difficulty = $8,
+            visibility = $9,
+            storage_key = $10,
+            source_url = $11,
+            mime_type = $12,
+            status = $13,
+            job_status = $14,
+            embedding_status = $15,
             updated_at = NOW()
-        WHERE id = $14
+        WHERE id = $16
         RETURNING *
       `,
       [
         subjectId ? toInteger(subjectId) : null,
+        String(topic || 'General').trim(),
+        String(subtopic || 'General').trim(),
         title,
         description,
         materialType,

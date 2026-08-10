@@ -177,8 +177,39 @@ const serializeResume = (row) => row ? ({
 }) : null;
 
 router.get('/', authMiddleware, async (req, res) => {
-  const result = await pool.query('SELECT * FROM resumes WHERE user_id = $1', [req.user.id]);
-  res.json({ resume: serializeResume(result.rows[0]) });
+  try {
+    const result = await pool.query('SELECT * FROM resumes WHERE user_id = $1', [req.user.id]);
+    return res.json({ resume: serializeResume(result.rows[0]) });
+  } catch (error) {
+    console.error(`Unable to load resume: ${error.message}`);
+    return res.status(500).json({ message: 'Unable to load your saved resume. Please try again.' });
+  }
+});
+
+// The resume binary is stored in the database, so expose it only through an
+// authenticated route instead of a public uploads directory.
+router.get('/file', authMiddleware, async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT file_name, mime_type, file_data FROM resumes WHERE user_id = $1',
+      [req.user.id]
+    );
+    const resume = result.rows[0];
+
+    if (!resume?.file_data) {
+      return res.status(404).json({ message: 'No resume file is saved yet. Upload the file again, then try viewing it.' });
+    }
+
+    res.set({
+      'Content-Type': resume.mime_type || 'application/octet-stream',
+      'Content-Disposition': `inline; filename="${String(resume.file_name).replace(/["\\]/g, '_')}"`,
+      'Cache-Control': 'private, no-store'
+    });
+    return res.send(resume.file_data);
+  } catch (error) {
+    console.error(`Unable to load resume file: ${error.message}`);
+    return res.status(500).json({ message: 'Unable to retrieve the saved resume file. Please upload it again and retry.' });
+  }
 });
 
 router.post('/parse', authMiddleware, async (req, res) => {

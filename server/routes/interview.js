@@ -312,17 +312,57 @@ const DSA_LEVEL_PREFERENCES = {
   Advanced: ['Hard', 'Medium', 'Easy']
 };
 
+const SUBJECT_TOPIC_HINTS = {
+  OOP: {
+    Classes: ['class', 'object', 'instance', 'method', 'constructor'],
+    Inheritance: ['inheritance', 'parent', 'child', 'base', 'derived'],
+    Polymorphism: ['polymorphism', 'overload', 'override', 'runtime', 'compile'],
+    Abstraction: ['abstraction', 'interface', 'contract', 'implementation'],
+    Encapsulation: ['encapsulation', 'private', 'public', 'protected', 'state'],
+    SOLID: ['solid', 'single responsibility', 'dependency inversion', 'open closed', 'interface segregation'],
+    All: ['class', 'inheritance', 'polymorphism', 'abstraction', 'encapsulation', 'solid']
+  },
+  OS: {
+    Overview: ['operating system', 'kernel', 'process', 'thread', 'memory'],
+    Processes: ['process', 'scheduler', 'context switch', 'cpu', 'state'],
+    Threads: ['thread', 'concurrency', 'race', 'mutex', 'synchronization'],
+    Deadlocks: ['deadlock', 'mutual exclusion', 'hold and wait', 'circular wait'],
+    Memory: ['memory', 'page', 'virtual', 'segmentation', 'paging'],
+    'Interview Questions': ['process', 'thread', 'deadlock', 'memory', 'scheduling'],
+    All: ['process', 'thread', 'deadlock', 'memory', 'scheduling', 'concurrency']
+  },
+  DBMS: {
+    SQL: ['sql', 'query', 'join', 'select', 'where'],
+    Normalization: ['normalization', '3nf', 'anomaly', 'dependency', 'redundancy'],
+    Indexing: ['index', 'b-tree', 'query plan', 'performance', 'lookup'],
+    Transactions: ['transaction', 'acid', 'isolation', 'commit', 'rollback'],
+    Joins: ['join', 'inner', 'left', 'right', 'outer'],
+    'ER Models': ['entity', 'relationship', 'cardinality', 'schema', 'table'],
+    All: ['sql', 'normalization', 'index', 'transaction', 'join', 'entity']
+  },
+  DSA: {
+    All: ['array', 'hash', 'stack', 'queue', 'tree', 'graph', 'search', 'sort', 'dynamic programming']
+  }
+};
+
 const normalizeTopicPlan = (topicPlan) => {
   if (!Array.isArray(topicPlan)) {
     return [];
   }
 
   return topicPlan
-    .map((entry) => ({
-      subject: Object.keys(SUBJECT_LIMITS).includes(entry?.subject) ? entry.subject : null,
-      topic: String(entry?.topic || '').trim(),
-      count: Math.max(0, Math.min(10, Number(entry?.count || 0)))
-    }))
+    .map((entry) => {
+      const subject = Object.keys(SUBJECT_LIMITS).includes(entry?.subject) ? entry.subject : null;
+      const topic = String(entry?.topic || '').trim();
+
+      return {
+        subject,
+        // Reject unknown topics instead of silently allowing the AI to choose an
+        // unrelated subject area.
+        topic: subject && Object.hasOwn(SUBJECT_TOPIC_HINTS[subject] || {}, topic) ? topic : '',
+        count: subject ? clampCount(entry?.count ?? 0, subject) ?? 0 : 0
+      };
+    })
     .filter((entry) => entry.subject && entry.topic && entry.count > 0);
 };
 
@@ -331,16 +371,94 @@ const topicPlanBySubject = (topicPlan) => normalizeTopicPlan(topicPlan).reduce((
   return accumulator;
 }, {});
 
-const getSubjectQuestionPool = (subject, level) => {
+const normalizeQuestionText = (value) => String(value || '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+const getTopicHints = (subject, topic) => {
+  if (!subject) return [];
+  if (!topic || topic === 'All') return SUBJECT_TOPIC_HINTS[subject]?.All || [];
+  return SUBJECT_TOPIC_HINTS[subject]?.[topic] || [];
+};
+
+const questionMatchesTopic = (question, topicEntry) => {
+  if (!question?.subject || !question?.questionText) return false;
+  if (!topicEntry) return true;
+  if (question.subject !== topicEntry.subject) return false;
+
+  const topic = topicEntry.topic;
+  if (!topic || topic === 'All') return true;
+
+  const hints = getTopicHints(question.subject, topic);
+  if (!hints.length) return true;
+
+  const text = normalizeQuestionText(question.questionText);
+  return hints.some((hint) => text.includes(normalizeQuestionText(hint)));
+};
+
+const questionKey = (question) => `${question.subject}:${normalizeQuestionText(question.questionText)}`;
+
+const getAvailableSubtopics = (subject) => Object.keys(SUBJECT_TOPIC_HINTS[subject] || {}).filter((topic) => topic !== 'All');
+
+const isAllowedGeneratedSubtopic = (subject, selectedTopic, subtopic) => {
+  if (selectedTopic === 'All') return getAvailableSubtopics(subject).includes(subtopic);
+  return !subtopic || subtopic === selectedTopic;
+};
+
+const appendFocusText = (prompt, topic) => (topic && topic !== 'All' ? `${prompt} Focus on ${topic}.` : prompt);
+
+const topUpGeneratedQuestions = ({ questions, level, counts, topicPlan }) => {
+  const topicBySubject = topicPlanBySubject(topicPlan);
+  const selectedCounts = { OOP: 0, OS: 0, DBMS: 0, DSA: 0 };
+  const usedKeys = new Set();
+  const selected = [];
+
+  questions.forEach((question) => {
+    if (!SUBJECT_LIMITS[question.subject] || !question.questionText) return;
+    if (selectedCounts[question.subject] >= (counts[question.subject] || 0)) return;
+    if (!questionMatchesTopic(question, topicBySubject[question.subject])) return;
+
+    const selectedTopic = topicBySubject[question.subject]?.topic || 'All';
+    if (!isAllowedGeneratedSubtopic(question.subject, selectedTopic, question.subtopic)) return;
+
+    const key = questionKey(question);
+    if (usedKeys.has(key)) return;
+
+    usedKeys.add(key);
+    selectedCounts[question.subject] += 1;
+    selected.push(question);
+  });
+
+  const missingCounts = Object.keys(counts).reduce((accumulator, subject) => {
+    accumulator[subject] = Math.max(0, (counts[subject] || 0) - selectedCounts[subject]);
+    return accumulator;
+  }, {});
+
+  if (Object.values(missingCounts).some((count) => count > 0)) {
+    buildLocalQuestions({ level, counts: missingCounts, topicPlan }).forEach((question) => {
+      const key = questionKey(question);
+      if (usedKeys.has(key)) return;
+
+      usedKeys.add(key);
+      selected.push(question);
+    });
+  }
+
+  return selected;
+};
+
+const getSubjectQuestionPool = (subject, level, topic = null) => {
   const questions = QUESTION_BANK[subject] || [];
+  const topicEntry = topic ? { subject, topic } : null;
+  const topicQuestions = topic && topic !== 'All'
+    ? questions.filter((question) => questionMatchesTopic({ subject, questionText: question.prompt }, topicEntry))
+    : questions;
 
   if (subject !== 'DSA') {
-    return shuffle(questions);
+    return shuffle(topicQuestions);
   }
 
   const preferredDifficulties = DSA_LEVEL_PREFERENCES[level] || DSA_LEVEL_PREFERENCES.Intermediate;
 
-  return shuffle(questions).sort((left, right) => {
+  return shuffle(topicQuestions).sort((left, right) => {
     const leftRank = preferredDifficulties.indexOf(left.difficulty || 'Medium');
     const rightRank = preferredDifficulties.indexOf(right.difficulty || 'Medium');
 
@@ -888,7 +1006,7 @@ const buildLocalQuestions = ({ level, counts, topicPlan = [] }) => {
   const topicsBySubject = topicPlanBySubject(topicPlan);
 
   return Object.keys(SUBJECT_LIMITS).flatMap((subject) => (
-    getSubjectQuestionPool(subject, level).slice(0, counts[subject]).map((question, index) => ({
+    getSubjectQuestionPool(subject, level, topicsBySubject[subject]?.topic).slice(0, counts[subject]).map((question, index) => ({
     id: `${subject}-${Date.now()}-${index}-${Math.random().toString(16).slice(2)}`,
     subject,
     subjectLabel: SUBJECT_LIMITS[subject].label,
@@ -896,7 +1014,7 @@ const buildLocalQuestions = ({ level, counts, topicPlan = [] }) => {
       topic: topicsBySubject[subject]?.topic || null,
     questionText: question.questionType === 'coding'
       ? question.prompt
-      : `${question.prompt}${topicsBySubject[subject]?.topic ? ` Focus on ${topicsBySubject[subject].topic}.` : ''} Answer at a ${level.toLowerCase()} interview depth.`,
+      : `${appendFocusText(question.prompt, topicsBySubject[subject]?.topic)} Answer at a ${level.toLowerCase()} interview depth.`,
     keywords: question.keywords,
     questionType: question.questionType || 'text',
     problemKey: question.problemKey || null,
@@ -911,7 +1029,7 @@ const buildLocalQuestions = ({ level, counts, topicPlan = [] }) => {
 };
 
 const buildLocalSubjectQuestions = ({ level, subject, count, topic = null }) => (
-  getSubjectQuestionPool(subject, level).slice(0, count).map((question, index) => ({
+  getSubjectQuestionPool(subject, level, topic).slice(0, count).map((question, index) => ({
     id: `${subject}-${Date.now()}-${index}-${Math.random().toString(16).slice(2)}`,
     subject,
     subjectLabel: SUBJECT_LIMITS[subject].label,
@@ -919,7 +1037,7 @@ const buildLocalSubjectQuestions = ({ level, subject, count, topic = null }) => 
     topic,
     questionText: question.questionType === 'coding'
       ? question.prompt
-      : `${question.prompt}${topic ? ` Focus on ${topic}.` : ''} Answer at a ${level.toLowerCase()} interview depth.`,
+      : `${appendFocusText(question.prompt, topic)} Answer at a ${level.toLowerCase()} interview depth.`,
     keywords: question.keywords,
     questionType: question.questionType || 'text',
     problemKey: question.problemKey || null,
@@ -967,17 +1085,21 @@ const generateAiQuestions = async ({ level, counts, topicPlan = [] }) => {
   const topicsBySubject = topicPlanBySubject(topicPlan);
   const requested = Object.entries(counts)
     .filter(([, count]) => count > 0)
-    .map(([subject, count]) => `${count} ${subject}${topicsBySubject[subject]?.topic ? ` focused on ${topicsBySubject[subject].topic}` : ''}`)
+    .map(([subject, count]) => {
+      const selectedTopic = topicsBySubject[subject]?.topic || 'All';
+      const allowedSubtopics = selectedTopic === 'All' ? getAvailableSubtopics(subject).join(', ') : selectedTopic;
+      return `${count} ${subject}; selected topic: ${selectedTopic}; allowed subtopics: ${allowedSubtopics}`;
+    })
     .join(', ');
 
   const content = await callOpenAI([
     {
       role: 'system',
-      content: 'You create interview practice questions. Return only valid JSON.'
+      content: 'You create precise interview practice questions. Return only valid JSON. Never substitute a related subject or topic, never repeat a question or concept, and obey the supplied subject, selected topic, and allowed-subtopic list exactly.'
     },
     {
       role: 'user',
-      content: `Create unique ${level} questions for these counts: ${requested}. Use subjects OOP, OS, DBMS, DSA. If a subject has a topic focus, make the question specifically about that topic. For DSA prefer coding questions in JavaScript. Return {"questions":[{"subject":"OOP","questionText":"...","keywords":["..."],"questionType":"text"}]}. Keywords must be short lowercase scoring concepts.`
+      content: `Create unique ${level} interview questions for: ${requested}. Use only OOP, OS, DBMS, and DSA. For a specific selected topic, every question must directly test that topic. For "All", cover every allowed subtopic before using one again; label each question with the exact allowed subtopic it tests. Do not put an instruction such as "focus on X" onto an unrelated question. DSA questions should be JavaScript coding problems. Return exactly one JSON object in this format: {"questions":[{"subject":"OOP","subtopic":"Encapsulation","questionText":"...","keywords":["..."],"questionType":"text"}]}. "subtopic" is required and must be one of the allowed subtopics. Keywords must be short lowercase scoring concepts.`
     }
   ]);
 
@@ -994,6 +1116,7 @@ const generateAiQuestions = async ({ level, counts, topicPlan = [] }) => {
       subjectLabel: SUBJECT_LIMITS[question.subject].label,
       level,
       topic: topicsBySubject[question.subject]?.topic || null,
+      subtopic: String(question.subtopic || '').trim(),
       questionText: question.questionText,
       keywords: Array.isArray(question.keywords) ? question.keywords : [],
       questionType: question.questionType === 'coding' ? 'coding' : 'text',
@@ -1320,8 +1443,6 @@ const buildResumeQuestions = ({ resume, level, count }) => {
   const skills = firstItems(resume?.skills, 8);
   const projects = firstItems(resume?.projects, 5);
   const experience = firstItems(resume?.experience, 5);
-  const achievements = firstItems(resume?.achievements, 4);
-  const education = firstItems(resume?.education, 3);
   const questions = [];
 
   projects.forEach((project, index) => {
@@ -1332,6 +1453,30 @@ const buildResumeQuestions = ({ resume, level, count }) => {
       level,
       questionText: `Your resume mentions this project: "${project}". Explain the problem, your exact contribution, the technology choices, one challenge, and the measurable outcome.`,
       keywords: ['project', 'contribution', 'technology', 'challenge', 'outcome', ...skills.slice(0, 4)]
+    });
+    questions.push({
+      id: `resume-project-design-${Date.now()}-${index}-${Math.random().toString(16).slice(2)}`,
+      subject: 'RESUME',
+      subjectLabel: 'Resume-Based',
+      level,
+      questionText: `Project follow-up for "${project}": draw or describe the architecture and data flow. Why did you choose this design instead of the main alternative?`,
+      keywords: ['project', 'architecture', 'data flow', 'design', 'tradeoff', ...skills.slice(0, 4)]
+    });
+    questions.push({
+      id: `resume-project-debug-${Date.now()}-${index}-${Math.random().toString(16).slice(2)}`,
+      subject: 'RESUME',
+      subjectLabel: 'Resume-Based',
+      level,
+      questionText: `Project follow-up for "${project}": describe the hardest bug, failure, or performance bottleneck you encountered. How did you diagnose it, fix it, and verify the result?`,
+      keywords: ['project', 'debugging', 'performance', 'testing', 'root cause', 'verification']
+    });
+    questions.push({
+      id: `resume-project-scale-${Date.now()}-${index}-${Math.random().toString(16).slice(2)}`,
+      subject: 'RESUME',
+      subjectLabel: 'Resume-Based',
+      level,
+      questionText: `Project follow-up for "${project}": if usage increased tenfold tomorrow, what would break first and what concrete changes would you make for reliability, security, and scale?`,
+      keywords: ['project', 'scale', 'reliability', 'security', 'monitoring', 'tradeoff']
     });
   });
 
@@ -1346,38 +1491,16 @@ const buildResumeQuestions = ({ resume, level, count }) => {
     });
   });
 
-  if (skills.length) {
+  skills.forEach((skill, index) => {
     questions.push({
-      id: `resume-skills-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      id: `resume-skill-${Date.now()}-${index}-${Math.random().toString(16).slice(2)}`,
       subject: 'RESUME',
       subjectLabel: 'Resume-Based',
       level,
-      questionText: `Your resume lists these skills: ${skills.join(', ')}. Pick two and explain where you used them deeply, including tradeoffs and edge cases.`,
-      keywords: ['skills', 'tradeoff', 'edge', 'used', ...skills.slice(0, 8)]
-    });
-  }
-
-  achievements.forEach((item, index) => {
-    questions.push({
-      id: `resume-achievement-${Date.now()}-${index}-${Math.random().toString(16).slice(2)}`,
-      subject: 'RESUME',
-      subjectLabel: 'Resume-Based',
-      level,
-      questionText: `Tell me about this achievement: "${item}". Why was it meaningful, what was difficult, and what does it show about your strengths?`,
-      keywords: ['achievement', 'difficult', 'meaningful', 'strength', 'result']
+      questionText: `Your resume lists ${skill}. Where did you use it in a project or experience? Explain one design decision, a tradeoff, and an edge case you handled.`,
+      keywords: ['skill', skill.toLowerCase(), 'design', 'tradeoff', 'edge case', 'project']
     });
   });
-
-  if (education.length) {
-    questions.push({
-      id: `resume-education-${Date.now()}-${Math.random().toString(16).slice(2)}`,
-      subject: 'RESUME',
-      subjectLabel: 'Resume-Based',
-      level,
-      questionText: `Based on your education entry "${education[0]}", which CS fundamentals are strongest for you and which one do you still need to improve?`,
-      keywords: ['education', 'fundamentals', 'strong', 'improve']
-    });
-  }
 
   if (!questions.length) {
     questions.push({
@@ -1390,7 +1513,9 @@ const buildResumeQuestions = ({ resume, level, count }) => {
     });
   }
 
-  return shuffle(questions).slice(0, count);
+  // Keep each project's lead question and its follow-ups together. This makes
+  // a resume interview feel like a real discussion rather than unrelated prompts.
+  return questions.slice(0, count);
 };
 
 router.post('/start', authMiddleware, async (req, res) => {
@@ -1453,14 +1578,20 @@ router.post('/start', authMiddleware, async (req, res) => {
       }
     }
 
+    if (questions && questions.length > 0) {
+      questions = topUpGeneratedQuestions({ questions, level, counts: coreCounts, topicPlan });
+    }
+
     if (!questions || questions.length !== coreQuestionCount) {
-        questions = buildLocalQuestions({ level, counts: coreCounts, topicPlan });
-    } else if (coreCounts.DSA > 0) {
-        const localDsaQuestions = buildLocalSubjectQuestions({ level, subject: 'DSA', count: coreCounts.DSA, topic: topicPlanBySubject(topicPlan).DSA?.topic || null });
-      questions = [
-        ...questions.filter((question) => question.subject !== 'DSA'),
-        ...localDsaQuestions
-      ];
+      questions = buildLocalQuestions({ level, counts: coreCounts, topicPlan });
+    }
+
+    // Do not fill a selected topic with unrelated or duplicate questions when
+    // the provider returns an invalid response or the local pool is exhausted.
+    if (questions.length !== coreQuestionCount) {
+      return res.status(422).json({
+        message: 'Unable to create enough unique questions for the selected topics. Reduce the question count or choose All topics and try again.'
+      });
     }
 
     const orderedQuestions = shuffle([...questions, ...resumeQuestions]);

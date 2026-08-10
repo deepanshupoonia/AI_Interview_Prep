@@ -37,6 +37,34 @@ const ResumePage = () => {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
+  const viewResume = async () => {
+    setError('');
+    // Open immediately while this click is still a user gesture. Opening only
+    // after await fetch is treated as a popup and is blocked by many browsers.
+    const resumeWindow = window.open('', '_blank');
+
+    try {
+      const res = await fetch(apiUrl('/api/resume/file'), {
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+      });
+      if (!res.ok) {
+        const data = await readApiResponse(res);
+        throw new Error(data.message || 'Unable to open resume.');
+      }
+
+      const fileUrl = URL.createObjectURL(await res.blob());
+      if (resumeWindow) {
+        resumeWindow.location.replace(fileUrl);
+      } else {
+        window.location.assign(fileUrl);
+      }
+      window.setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
+    } catch (viewError) {
+      resumeWindow?.close();
+      setError(viewError.message || 'Unable to open resume.');
+    }
+  };
+
   useEffect(() => {
     const fetchResume = async () => {
       try {
@@ -86,11 +114,14 @@ const ResumePage = () => {
         return;
       }
 
+      const parsedResume = { ...emptyParsed, ...data.parsed };
+      const extractedText = data.rawText || '';
       setPendingFile(file);
       setPendingBase64(dataBase64);
-      setParsed({ ...emptyParsed, ...data.parsed });
-      setRawText(data.rawText || '');
-      setMessage('Review the parsed resume, edit anything missing, then save.');
+      setParsed(parsedResume);
+      setRawText(extractedText);
+      setMessage('Resume parsed. Saving it for resume-based interviews...');
+      await saveResume({ file, dataBase64, parsed: parsedResume, rawText: extractedText });
     } catch {
       setError('Unable to parse resume.');
     } finally {
@@ -105,23 +136,27 @@ const ResumePage = () => {
     }));
   };
 
-  const saveResume = async () => {
+  const saveResume = async (uploadedResume = null) => {
     setSaving(true);
     setError('');
     setMessage('');
 
     try {
-      const endpoint = pendingFile ? '/api/resume' : '/api/resume';
-      const method = pendingFile ? 'POST' : 'PUT';
-      const body = pendingFile
+      const file = uploadedResume?.file || pendingFile;
+      const dataBase64 = uploadedResume?.dataBase64 || pendingBase64;
+      const parsedData = uploadedResume?.parsed || parsed;
+      const text = uploadedResume?.rawText ?? rawText;
+      const endpoint = '/api/resume';
+      const method = file ? 'POST' : 'PUT';
+      const body = file
         ? {
-          fileName: pendingFile.name,
-          mimeType: pendingFile.type,
-          dataBase64: pendingBase64,
-          rawText,
-          parsed
+          fileName: file.name,
+          mimeType: file.type,
+          dataBase64,
+          rawText: text,
+          parsed: parsedData
         }
-        : { rawText, parsed };
+        : { rawText: text, parsed: parsedData };
 
       const res = await fetch(apiUrl(endpoint), {
         method,
@@ -141,7 +176,7 @@ const ResumePage = () => {
       setResume(data.resume);
       setPendingFile(null);
       setPendingBase64('');
-      setMessage('Resume saved.');
+      setMessage('Resume saved and ready for resume-based interviews.');
     } catch {
       setError('Cannot connect to resume server.');
     } finally {
@@ -186,7 +221,7 @@ const ResumePage = () => {
         <div>
           <p className="eyebrow">Resume</p>
           <h1>Resume profile</h1>
-          <p>Upload one PDF or DOCX resume, review the parsed sections, and save it for resume-based interviews.</p>
+          <p>Upload one PDF or DOCX resume. It is saved automatically and used for project- and skill-based interviews.</p>
         </div>
         <div className="progress-summary">
           <span>{resume ? 'Saved' : 'New'}</span>
@@ -210,26 +245,25 @@ const ResumePage = () => {
             }}
           />
           {parsing && <span>Parsing resume...</span>}
+          {resume && <button className="btn btn-secondary" type="button" onClick={viewResume}>View saved resume</button>}
         </div>
 
-        <div className="resume-editor-grid">
-          {Object.keys(sectionLabels).map((section) => (
-            <label className="resume-section-editor" key={section}>
-              <span>{sectionLabels[section]}</span>
-              <textarea
-                value={(parsed[section] || []).join('\n')}
-                onChange={(event) => updateSection(section, event.target.value)}
-                placeholder={`One ${sectionLabels[section].toLowerCase()} item per line`}
-                rows="7"
-              />
-            </label>
-          ))}
-        </div>
-
-        <label className="resume-raw-text">
-          <span>Extracted raw text</span>
-          <textarea value={rawText} onChange={(event) => setRawText(event.target.value)} rows="8" />
-        </label>
+        <details className="resume-review-details">
+          <summary>Optional: review or correct extracted interview details</summary>
+          <p>Nothing below is required. Edit only if the parser missed a skill, project, or experience item.</p>
+          <div className="resume-editor-grid">
+            {Object.keys(sectionLabels).map((section) => (
+              <label className="resume-section-editor" key={section}>
+                <span>{sectionLabels[section]}</span>
+                <textarea value={(parsed[section] || []).join('\n')} onChange={(event) => updateSection(section, event.target.value)} placeholder={`One ${sectionLabels[section].toLowerCase()} item per line`} rows="7" />
+              </label>
+            ))}
+          </div>
+          <label className="resume-raw-text">
+            <span>Extracted raw text</span>
+            <textarea value={rawText} onChange={(event) => setRawText(event.target.value)} rows="8" />
+          </label>
+        </details>
 
         <div className="answer-actions">
           <button className="btn" type="button" onClick={saveResume} disabled={saving}>

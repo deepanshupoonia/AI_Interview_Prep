@@ -16,6 +16,7 @@ app.use('/api/interview', require('./routes/interview'));
 app.use('/api/dsa', require('./routes/dsa'));
 app.use('/api/resume', require('./routes/resume'));
 app.use('/api/admin', require('./routes/admin'));
+app.use('/api/materials', require('./routes/materials'));
 
 app.get('/api/status', (req, res) => {
   res.json({ message: "Backend and DB are running smoothly!" });

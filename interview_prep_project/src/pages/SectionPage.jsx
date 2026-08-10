@@ -39,6 +39,7 @@ const SectionPage = () => {
   const [companyItems, setCompanyItems] = useState([]);
   const [remoteSubsections, setRemoteSubsections] = useState([]);
   const [companyStats, setCompanyStats] = useState([]);
+  const [databaseItems, setDatabaseItems] = useState([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [questionError, setQuestionError] = useState('');
   const [questionsLoading, setQuestionsLoading] = useState(false);
@@ -110,6 +111,34 @@ const SectionPage = () => {
     fetchDsaQuestions();
   }, [section]);
 
+  useEffect(() => {
+    if (!section || section.id === 'DSA') return;
+
+    const fetchMaterials = async () => {
+      try {
+        const res = await fetch(apiUrl(`/api/materials/${section.slug}`), {
+          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+        });
+        const data = await readApiResponse(res);
+        if (!res.ok) throw new Error(data.message || 'Unable to load study materials.');
+
+        setDatabaseItems((data.materials || []).map((material) => ({
+          id: `material-${material.id}`,
+          title: material.title,
+          type: material.material_type?.toUpperCase() || 'Material',
+          difficulty: material.difficulty || 'General',
+          subsection: material.subtopic || material.topic || 'General',
+          url: material.source_url || material.storage_key || '',
+          description: material.description || ''
+        })));
+      } catch (error) {
+        setQuestionError(error.message);
+      }
+    };
+
+    fetchMaterials();
+  }, [section]);
+
   const displaySection = useMemo(() => {
     if (!section) return null;
 
@@ -121,8 +150,13 @@ const SectionPage = () => {
       };
     }
 
+    if (section.id !== 'DSA' && databaseItems.length > 0) {
+      const subsections = [...new Set([...section.subsections, ...databaseItems.map((item) => item.subsection)])];
+      return { ...section, subsections, items: [...section.items, ...databaseItems] };
+    }
+
     return section;
-  }, [section, companyItems, remoteSubsections]);
+  }, [section, companyItems, remoteSubsections, databaseItems]);
 
   const sectionProgress = useMemo(() => {
     if (!displaySection) return { completed: 0, total: 0, percent: 0 };

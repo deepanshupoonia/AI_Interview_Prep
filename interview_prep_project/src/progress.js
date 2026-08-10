@@ -26,6 +26,9 @@ export const getSectionProgress = (section, progress) => {
 };
 
 export const getOverallProgress = (sections, progress) => {
+  // Keep numeric completed/total for informational purposes, but compute
+  // overall percent as the average of per-section percents so each section
+  // contributes equally (100 / n percent per section).
   const totals = sections.reduce((summary, section) => {
     const sectionProgress = getSectionProgress(section, progress);
 
@@ -35,9 +38,12 @@ export const getOverallProgress = (sections, progress) => {
     };
   }, { completed: 0, total: 0 });
 
+  const sectionPercents = sections.map((section) => getSectionProgress(section, progress).percent);
+  const averagePercent = sectionPercents.length === 0 ? 0 : Math.round(sectionPercents.reduce((s, v) => s + v, 0) / sectionPercents.length);
+
   return {
     ...totals,
-    percent: totals.total === 0 ? 0 : Math.round((totals.completed / totals.total) * 100)
+    percent: averagePercent
   };
 };
 

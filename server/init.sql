@@ -134,6 +134,8 @@ CREATE TABLE IF NOT EXISTS subject_settings (
 CREATE TABLE IF NOT EXISTS study_materials (
     id SERIAL PRIMARY KEY,
     subject_id INT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+    topic VARCHAR(120) NOT NULL DEFAULT 'General',
+    subtopic VARCHAR(120) NOT NULL DEFAULT 'General',
     title VARCHAR(255) NOT NULL,
     description TEXT,
     material_type VARCHAR(40) NOT NULL,
@@ -149,6 +151,9 @@ CREATE TABLE IF NOT EXISTS study_materials (
     created_at TIMESTAMP DEFAULT NOW(),
     updated_at TIMESTAMP DEFAULT NOW()
 );
+
+ALTER TABLE study_materials ADD COLUMN IF NOT EXISTS topic VARCHAR(120) NOT NULL DEFAULT 'General';
+ALTER TABLE study_materials ADD COLUMN IF NOT EXISTS subtopic VARCHAR(120) NOT NULL DEFAULT 'General';
 
 CREATE INDEX IF NOT EXISTS idx_study_materials_subject_id
 ON study_materials(subject_id);

@@ -1090,6 +1090,75 @@ textarea:disabled {
   border-color: #ccebd5;
 }
 
+.admin-module-page .section-page-hero {
+  margin-bottom: 1rem;
+}
+
+.admin-module-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.admin-module-grid .company-progress-card {
+  min-height: 132px;
+}
+
+.admin-inline-editor {
+  display: grid;
+  gap: 1rem;
+  margin: 0 0 1.25rem;
+  padding: 1rem;
+  background: #f8fbff;
+  border: 1px solid #dce9fb;
+  border-radius: 8px;
+}
+
+.admin-inline-editor .admin-form {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.admin-inline-editor textarea,
+.admin-inline-editor .admin-company-picker,
+.admin-inline-editor .btn {
+  grid-column: 1 / -1;
+}
+
+.admin-company-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.7rem;
+}
+
+.admin-company-picker > div {
+  padding: 0.65rem;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.admin-company-picker label {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.admin-appearance-fields {
+  display: grid;
+  grid-template-columns: 1fr 0.7fr;
+  gap: 0.45rem;
+  margin-top: 0.55rem;
+}
+
+.admin-module-page .content-card {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.admin-module-page .admin-row-actions {
+  flex-wrap: nowrap;
+}
+
 .complete-toggle {
   display: inline-flex;
   align-items: center;
@@ -1590,6 +1659,21 @@ textarea:disabled {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
+}
+
+.resume-review-details {
+  margin-top: 0.5rem;
+  color: var(--muted);
+}
+
+.resume-review-details summary {
+  cursor: pointer;
+  color: var(--text);
+  font-weight: 800;
+}
+
+.resume-review-details > p {
+  margin: 0.7rem 0 1rem;
 }
 
 .resume-section-editor,
@@ -2422,6 +2506,68 @@ textarea:disabled {
 .admin-list {
   display: grid;
   gap: 0.75rem;
+}
+
+.admin-topic-library {
+  display: grid;
+  gap: 1rem;
+}
+
+.admin-topic-library + .admin-list {
+  display: none;
+}
+
+.admin-topic-group,
+.admin-subtopic-row {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.admin-topic-group {
+  padding: 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.admin-topic-group h3,
+.admin-subtopic-row strong {
+  margin: 0;
+  color: var(--text);
+}
+
+.admin-material-items {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.admin-material-items article {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  align-items: center;
+  padding: 0.7rem;
+  background: var(--surface-soft);
+  border-radius: 8px;
+}
+
+.admin-material-items p {
+  margin: 0.2rem 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.admin-material-items .icon-button {
+  display: none;
+}
+
+.admin-upload-note {
+  margin: -0.25rem 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.icon-button.danger {
+  color: var(--danger, #b91c1c);
 }
 
 .admin-list-row {

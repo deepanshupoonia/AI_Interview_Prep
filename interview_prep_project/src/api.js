@@ -1,4 +1,7 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
+// Allow runtime override via localStorage (useful when frontend runs locally
+// but backend is deployed remotely). Falls back to VITE_API_BASE_URL or
+// empty string (relative paths).
+const API_BASE_URL = localStorage.getItem('apiBaseUrl') || import.meta.env.VITE_API_BASE_URL || '';
 
 export const apiUrl = (path) => `${API_BASE_URL}${path}`;
 
