@@ -7,18 +7,25 @@
     "start": "node index.js",
     "seed:leetcode": "node scripts/importGoogleQuestions.js",
     "seed:leetcode:company": "node scripts/importGoogleQuestions.js",
+    "migrate:resume-storage": "node scripts/migrateResumeBlobsToSupabase.js",
+    "migrate:materials-storage": "node scripts/migrateBundledMaterialsToSupabase.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
   "dependencies": {
+    "@supabase/supabase-js": "^2.98.0",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "jsonwebtoken": "^9.0.3",
+    "multer": "^2.0.2",
     "pg": "^8.21.0",
     "react-router-dom": "^7.17.0"
   }

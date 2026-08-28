@@ -1,8 +1,30 @@
 const express = require('express');
 const pool = require('../db');
 const authMiddleware = require('../middleware/authMiddleware');
+const { getSupabaseClient, getStorageBucket } = require('../config/supabase');
 
 const router = express.Router();
+
+router.get('/file', authMiddleware, async (req, res) => {
+  const storageKey = String(req.query.key || '');
+  if (!storageKey) return res.status(400).json({ message: 'A material key is required.' });
+  try {
+    const material = await pool.query(
+      "SELECT storage_key FROM study_materials WHERE storage_key = $1 AND status = 'active' LIMIT 1",
+      [storageKey]
+    );
+    if (!material.rows[0]) return res.status(404).json({ message: 'Material not found.' });
+    const { data, error } = await getSupabaseClient().storage.from(getStorageBucket()).createSignedUrl(storageKey, 10 * 60);
+    if (error || !data?.signedUrl) {
+      console.error(`Unable to create material URL: ${error?.message || 'no URL returned'}`);
+      return res.status(502).json({ message: 'Unable to create a secure material link.' });
+    }
+    return res.json({ signedUrl: data.signedUrl, expiresIn: 600 });
+  } catch (error) {
+    console.error(`Unable to load material file: ${error.message}`);
+    return res.status(500).json({ message: 'Unable to retrieve the material.' });
+  }
+});
 
 router.get('/:subjectSlug', authMiddleware, async (req, res) => {
   try {

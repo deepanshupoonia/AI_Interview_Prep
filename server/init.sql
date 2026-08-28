@@ -81,6 +81,11 @@ CREATE TABLE IF NOT EXISTS resumes (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
+-- File bytes are stored in private Supabase Storage.  file_data is retained
+-- temporarily only so existing records can be migrated safely.
+ALTER TABLE resumes ADD COLUMN IF NOT EXISTS storage_path TEXT;
+ALTER TABLE resumes ADD COLUMN IF NOT EXISTS file_size BIGINT;
+
 CREATE TABLE IF NOT EXISTS questions (
     id SERIAL PRIMARY KEY,
     category VARCHAR(50),

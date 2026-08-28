@@ -1,9 +1,9 @@
 const express = require('express');
 const crypto = require('crypto');
-const fs = require('fs/promises');
 const path = require('path');
 const pool = require('../db');
 const authMiddleware = require('../middleware/authMiddleware');
+const { getSupabaseClient, getStorageBucket } = require('../config/supabase');
 
 const router = express.Router();
 
@@ -58,7 +58,6 @@ const toInteger = (value, fallback = 0) => {
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
-const MATERIAL_UPLOAD_DIR = path.join(__dirname, '..', 'data', 'admin-uploads');
 const MAX_PDF_BYTES = 7 * 1024 * 1024;
 
 const withAdminAccess = [authMiddleware, async (req, res, next) => {
@@ -87,9 +86,7 @@ const withAdminAccess = [authMiddleware, async (req, res, next) => {
 
 router.use(...withAdminAccess);
 
-// PDF uploads are kept in the same /materials directory that students use to
-// preview material. The client sends a base64 payload so no extra upload
-// middleware is required.
+// PDFs are stored privately in Supabase; access is granted through signed URLs.
 router.post('/materials/upload', async (req, res) => {
   const { fileName, dataBase64 } = req.body || {};
   const safeName = path.basename(String(fileName || ''));
@@ -110,14 +107,15 @@ router.post('/materials/upload', async (req, res) => {
     return res.status(400).json({ message: 'Upload a valid PDF smaller than 7 MB.' });
   }
 
-  const storedName = `${Date.now()}-${crypto.randomUUID()}-${safeName.replace(/[^a-zA-Z0-9._-]/g, '-')}`;
+  const storageKey = `materials/admin/${crypto.randomUUID()}-${safeName.replace(/[^a-zA-Z0-9._-]/g, '-')}`;
   try {
-    await fs.mkdir(MATERIAL_UPLOAD_DIR, { recursive: true });
-    await fs.writeFile(path.join(MATERIAL_UPLOAD_DIR, storedName), fileBuffer, { flag: 'wx' });
-    const materialUrl = `/materials/admin-uploads/${storedName}`;
+    const { error } = await getSupabaseClient().storage.from(getStorageBucket()).upload(storageKey, fileBuffer, {
+      contentType: 'application/pdf', upsert: false
+    });
+    if (error) throw error;
     return res.status(201).json({
-      sourceUrl: materialUrl,
-      storageKey: materialUrl,
+      sourceUrl: '',
+      storageKey,
       mimeType: 'application/pdf',
       fileName: safeName
     });

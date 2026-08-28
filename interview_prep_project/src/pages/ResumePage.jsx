@@ -18,19 +18,11 @@ const sectionLabels = {
   achievements: 'Achievements'
 };
 
-const fileToBase64 = (file) => new Promise((resolve, reject) => {
-  const reader = new FileReader();
-  reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
-  reader.onerror = reject;
-  reader.readAsDataURL(file);
-});
-
 const ResumePage = () => {
   const [resume, setResume] = useState(null);
   const [parsed, setParsed] = useState(emptyParsed);
   const [rawText, setRawText] = useState('');
   const [pendingFile, setPendingFile] = useState(null);
-  const [pendingBase64, setPendingBase64] = useState('');
   const [loading, setLoading] = useState(true);
   const [parsing, setParsing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -52,13 +44,13 @@ const ResumePage = () => {
         throw new Error(data.message || 'Unable to open resume.');
       }
 
-      const fileUrl = URL.createObjectURL(await res.blob());
+      const data = await readApiResponse(res);
+      if (!data.signedUrl) throw new Error('The resume link could not be created.');
       if (resumeWindow) {
-        resumeWindow.location.replace(fileUrl);
+        resumeWindow.location.replace(data.signedUrl);
       } else {
-        window.location.assign(fileUrl);
+        window.location.assign(data.signedUrl);
       }
-      window.setTimeout(() => URL.revokeObjectURL(fileUrl), 60_000);
     } catch (viewError) {
       resumeWindow?.close();
       setError(viewError.message || 'Unable to open resume.');
@@ -94,18 +86,14 @@ const ResumePage = () => {
     setParsing(true);
 
     try {
-      const dataBase64 = await fileToBase64(file);
+      const formData = new FormData();
+      formData.append('file', file);
       const res = await fetch(apiUrl('/api/resume/parse'), {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json',
           Authorization: `Bearer ${localStorage.getItem('token')}`
         },
-        body: JSON.stringify({
-          fileName: file.name,
-          mimeType: file.type,
-          dataBase64
-        })
+        body: formData
       });
       const data = await readApiResponse(res);
 
@@ -117,11 +105,10 @@ const ResumePage = () => {
       const parsedResume = { ...emptyParsed, ...data.parsed };
       const extractedText = data.rawText || '';
       setPendingFile(file);
-      setPendingBase64(dataBase64);
       setParsed(parsedResume);
       setRawText(extractedText);
       setMessage('Resume parsed. Saving it for resume-based interviews...');
-      await saveResume({ file, dataBase64, parsed: parsedResume, rawText: extractedText });
+      await saveResume({ file, parsed: parsedResume, rawText: extractedText });
     } catch {
       setError('Unable to parse resume.');
     } finally {
@@ -143,27 +130,22 @@ const ResumePage = () => {
 
     try {
       const file = uploadedResume?.file || pendingFile;
-      const dataBase64 = uploadedResume?.dataBase64 || pendingBase64;
       const parsedData = uploadedResume?.parsed || parsed;
       const text = uploadedResume?.rawText ?? rawText;
       const endpoint = '/api/resume';
       const method = file ? 'POST' : 'PUT';
-      const body = file
-        ? {
-          fileName: file.name,
-          mimeType: file.type,
-          dataBase64,
-          rawText: text,
-          parsed: parsedData
-        }
-        : { rawText: text, parsed: parsedData };
+      const body = file ? new FormData() : JSON.stringify({ rawText: text, parsed: parsedData });
+      if (file) {
+        body.append('file', file);
+        body.append('rawText', text);
+        body.append('parsed', JSON.stringify(parsedData));
+      }
 
       const res = await fetch(apiUrl(endpoint), {
         method,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${localStorage.getItem('token')}`
-        },
+        headers: file
+          ? { Authorization: `Bearer ${localStorage.getItem('token')}` }
+          : { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
         body: JSON.stringify(body)
       });
       const data = await readApiResponse(res);
@@ -175,7 +157,6 @@ const ResumePage = () => {
 
       setResume(data.resume);
       setPendingFile(null);
-      setPendingBase64('');
       setMessage('Resume saved and ready for resume-based interviews.');
     } catch {
       setError('Cannot connect to resume server.');
@@ -204,7 +185,6 @@ const ResumePage = () => {
       setParsed(emptyParsed);
       setRawText('');
       setPendingFile(null);
-      setPendingBase64('');
       setMessage('Resume removed.');
     } catch {
       setError('Cannot connect to resume server.');

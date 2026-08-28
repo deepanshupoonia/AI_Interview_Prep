@@ -119,7 +119,22 @@ const AdminDashboard = () => {
     if (!window.confirm('Delete this material?')) return;
     setSaving(true); try { await request(`/api/admin/materials/${id}`, { method: 'DELETE' }); setMessage('Material deleted.'); await load(); } catch (deleteError) { setError(deleteError.message); } finally { setSaving(false); }
   };
-  const href = (url) => /^https?:\/\//i.test(url) ? url : apiUrl(url);
+  const previewMaterial = async (material) => {
+    if (material.source_url) {
+      window.open(material.source_url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    const previewWindow = window.open('', '_blank');
+    try {
+      const data = await request(`/api/materials/file?key=${encodeURIComponent(material.storage_key)}`);
+      if (!data.signedUrl) throw new Error('Unable to create a preview link.');
+      if (previewWindow) previewWindow.location.replace(data.signedUrl);
+      else window.location.assign(data.signedUrl);
+    } catch (previewError) {
+      previewWindow?.close();
+      setError(previewError.message || 'Unable to preview material.');
+    }
+  };
 
   if (loading) return <div className="loading-state">Loading admin modules...</div>;
   const dsa = activeModule.id === 'DSA';

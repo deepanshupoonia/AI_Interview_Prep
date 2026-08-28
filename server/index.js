@@ -1,6 +1,5 @@
 const express = require('express');
 const cors = require('cors');
-const path = require('path');
 require('dotenv').config();
 const { initializeSchema, ensureAdminAccount } = require('./bootstrap');
 
@@ -8,7 +7,6 @@ const app = express();
 
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
-app.use('/materials', express.static(path.join(__dirname, 'data')));
 
 // Routes
 app.use('/api/auth', require('./routes/auth'));

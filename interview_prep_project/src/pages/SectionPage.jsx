@@ -128,7 +128,8 @@ const SectionPage = () => {
           type: material.material_type?.toUpperCase() || 'Material',
           difficulty: material.difficulty || 'General',
           subsection: material.subtopic || material.topic || 'General',
-          url: material.source_url || material.storage_key || '',
+          url: material.source_url || '',
+          storageKey: material.storage_key || '',
           description: material.description || ''
         })));
       } catch (error) {
@@ -214,6 +215,27 @@ const SectionPage = () => {
 
   const handleToggle = (itemId) => {
     setProgress(toggleProgressItem(section.id, itemId));
+  };
+
+  const openMaterial = async (item) => {
+    if (!item.storageKey) {
+      window.open(item.url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+
+    const materialWindow = window.open('', '_blank');
+    try {
+      const response = await fetch(apiUrl(`/api/materials/file?key=${encodeURIComponent(item.storageKey)}`), {
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+      });
+      const data = await readApiResponse(response);
+      if (!response.ok || !data.signedUrl) throw new Error(data.message || 'Unable to open material.');
+      if (materialWindow) materialWindow.location.replace(data.signedUrl);
+      else window.location.assign(data.signedUrl);
+    } catch (error) {
+      materialWindow?.close();
+      setQuestionError(error.message || 'Unable to open material.');
+    }
   };
 
   return (
@@ -378,10 +400,10 @@ const SectionPage = () => {
                         {item.acceptance && <span>{item.acceptance} acceptance</span>}
                       </div>
                     </div>
-                    {(item.url || item.filePath) && (
-                      <a className="content-link" href={item.filePath ? apiUrl(item.filePath) : item.url} target="_blank" rel="noreferrer">
-                        {item.filePath ? 'Open Material' : 'Open'}
-                      </a>
+                    {(item.url || item.storageKey) && (
+                      <button className="content-link" type="button" onClick={() => openMaterial(item)}>
+                        Open Material
+                      </button>
                     )}
                   </article>
                 );

@@ -2,27 +2,21 @@ const express = require('express');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 const { execFile } = require('child_process');
+const multer = require('multer');
 const pool = require('../db');
 const authMiddleware = require('../middleware/authMiddleware');
+const { getSupabaseClient, getStorageBucket } = require('../config/supabase');
 
 const router = express.Router();
 
-pool.query(`
-  CREATE TABLE IF NOT EXISTS resumes (
-    id SERIAL PRIMARY KEY,
-    user_id INT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
-    file_name VARCHAR(255) NOT NULL,
-    mime_type VARCHAR(120),
-    file_data BYTEA,
-    raw_text TEXT,
-    parsed JSONB DEFAULT '{}'::jsonb,
-    created_at TIMESTAMP DEFAULT NOW(),
-    updated_at TIMESTAMP DEFAULT NOW()
-  )
-`).catch((err) => {
-  console.error(`Unable to ensure resumes table: ${err.message}`);
-});
+const MAX_RESUME_SIZE = 8 * 1024 * 1024;
+const allowedMimeTypes = new Set([
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+]);
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_RESUME_SIZE, files: 1 } });
 
 const execFileAsync = (file, args, options = {}) => new Promise((resolve) => {
   execFile(file, args, { timeout: 10000, windowsHide: true, ...options }, (error, stdout, stderr) => {
@@ -36,10 +30,19 @@ const normalizeLines = (text) => String(text || '')
   .replace(/\n{3,}/g, '\n\n')
   .trim();
 
-const decodeBase64File = (value) => {
-  const base64 = String(value || '').replace(/^data:[^;]+;base64,/, '');
-  return Buffer.from(base64, 'base64');
+const getFileExtension = (file) => path.extname(file.originalname || '').toLowerCase();
+
+const validateResumeFile = (file) => {
+  if (!file || !file.buffer?.length) return 'A resume file is required.';
+  const extension = getFileExtension(file);
+  if (!['.pdf', '.docx'].includes(extension) || !allowedMimeTypes.has(file.mimetype)) {
+    return 'Upload a PDF or DOCX resume.';
+  }
+  if (file.size > MAX_RESUME_SIZE) return 'Resume file must be under 8 MB.';
+  return null;
 };
+
+const buildStoragePath = (userId, file) => `resumes/${userId}/${crypto.randomUUID()}${getFileExtension(file)}`;
 
 const extractPdfText = (buffer) => {
   const text = buffer.toString('latin1');
@@ -170,6 +173,7 @@ const serializeResume = (row) => row ? ({
   id: row.id,
   fileName: row.file_name,
   mimeType: row.mime_type,
+  fileSize: row.file_size,
   parsed: row.parsed || {},
   rawText: row.raw_text || '',
   updatedAt: row.updated_at,
@@ -186,70 +190,97 @@ router.get('/', authMiddleware, async (req, res) => {
   }
 });
 
-// The resume binary is stored in the database, so expose it only through an
-// authenticated route instead of a public uploads directory.
 router.get('/file', authMiddleware, async (req, res) => {
   try {
     const result = await pool.query(
-      'SELECT file_name, mime_type, file_data FROM resumes WHERE user_id = $1',
+      'SELECT storage_path FROM resumes WHERE user_id = $1',
       [req.user.id]
     );
     const resume = result.rows[0];
 
-    if (!resume?.file_data) {
-      return res.status(404).json({ message: 'No resume file is saved yet. Upload the file again, then try viewing it.' });
+    if (!resume?.storage_path) {
+      return res.status(404).json({ message: 'No migrated resume file is available yet. Upload the file again, then try viewing it.' });
     }
 
-    res.set({
-      'Content-Type': resume.mime_type || 'application/octet-stream',
-      'Content-Disposition': `inline; filename="${String(resume.file_name).replace(/["\\]/g, '_')}"`,
-      'Cache-Control': 'private, no-store'
-    });
-    return res.send(resume.file_data);
+    const { data, error } = await getSupabaseClient()
+      .storage
+      .from(getStorageBucket())
+      .createSignedUrl(resume.storage_path, 10 * 60);
+    if (error || !data?.signedUrl) {
+      console.error(`Unable to create signed resume URL: ${error?.message || 'no URL returned'}`);
+      return res.status(502).json({ message: 'Unable to create a secure resume link. Please try again.' });
+    }
+    return res.json({ signedUrl: data.signedUrl, expiresIn: 600 });
   } catch (error) {
     console.error(`Unable to load resume file: ${error.message}`);
     return res.status(500).json({ message: 'Unable to retrieve the saved resume file. Please upload it again and retry.' });
   }
 });
 
-router.post('/parse', authMiddleware, async (req, res) => {
-  const { fileName, mimeType, dataBase64 } = req.body;
-  const lowerName = String(fileName || '').toLowerCase();
+router.post('/parse', authMiddleware, upload.single('file'), async (req, res) => {
+  const validationError = validateResumeFile(req.file);
+  if (validationError) return res.status(400).json({ message: validationError });
 
-  if (!lowerName.endsWith('.pdf') && !lowerName.endsWith('.docx')) {
-    return res.status(400).json({ message: 'Upload a PDF or DOCX resume.' });
-  }
-
-  const buffer = decodeBase64File(dataBase64);
-  if (!buffer.length || buffer.length > 8 * 1024 * 1024) {
-    return res.status(400).json({ message: 'Resume file must be under 8 MB.' });
-  }
-
-  const rawText = await extractResumeText({ buffer, fileName, mimeType });
+  const rawText = await extractResumeText({ buffer: req.file.buffer, fileName: req.file.originalname, mimeType: req.file.mimetype });
   const parsed = parseResumeText(rawText);
 
-  res.json({ fileName, mimeType, rawText, parsed });
+  res.json({ fileName: req.file.originalname, mimeType: req.file.mimetype, rawText, parsed });
 });
 
-router.post('/', authMiddleware, async (req, res) => {
-  const { fileName, mimeType, dataBase64, rawText, parsed } = req.body;
-  const buffer = dataBase64 ? decodeBase64File(dataBase64) : null;
+router.post('/', authMiddleware, upload.single('file'), async (req, res) => {
+  const validationError = validateResumeFile(req.file);
+  if (validationError) return res.status(400).json({ message: validationError });
 
-  const result = await pool.query(
-    `INSERT INTO resumes (user_id, file_name, mime_type, file_data, raw_text, parsed, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6, NOW())
-     ON CONFLICT (user_id)
-     DO UPDATE SET file_name = EXCLUDED.file_name,
-       mime_type = EXCLUDED.mime_type,
-       file_data = EXCLUDED.file_data,
-       raw_text = EXCLUDED.raw_text,
-       parsed = EXCLUDED.parsed,
-       updated_at = NOW()
-     RETURNING *`,
-    [req.user.id, fileName, mimeType, buffer, rawText || '', JSON.stringify(parsed || {})]
-  );
+  let parsed;
+  try { parsed = JSON.parse(req.body.parsed || '{}'); } catch { return res.status(400).json({ message: 'Resume details are invalid.' }); }
 
-  res.json({ resume: serializeResume(result.rows[0]) });
+  const storagePath = buildStoragePath(req.user.id, req.file);
+  let storage;
+  try {
+    storage = getSupabaseClient().storage.from(getStorageBucket());
+  } catch (error) {
+    console.error(`Supabase storage configuration error: ${error.message}`);
+    return res.status(500).json({ message: 'File storage is not configured. Please contact support.' });
+  }
+  const { error: uploadError } = await storage.upload(storagePath, req.file.buffer, {
+    contentType: req.file.mimetype,
+    upsert: false
+  });
+  if (uploadError) {
+    console.error(`Unable to upload resume to Supabase: ${uploadError.message}`);
+    return res.status(502).json({ message: 'Unable to store the resume. Please try again.' });
+  }
+
+  let oldStoragePath;
+  try {
+    const result = await pool.query(
+      `WITH existing AS (
+         SELECT storage_path FROM resumes WHERE user_id = $1
+       ), upserted AS (
+         INSERT INTO resumes (user_id, file_name, mime_type, storage_path, file_size, file_data, raw_text, parsed, updated_at)
+         VALUES ($1, $2, $3, $4, $5, NULL, $6, $7, NOW())
+         ON CONFLICT (user_id) DO UPDATE SET file_name = EXCLUDED.file_name, mime_type = EXCLUDED.mime_type,
+           storage_path = EXCLUDED.storage_path, file_size = EXCLUDED.file_size, file_data = NULL,
+           raw_text = EXCLUDED.raw_text, parsed = EXCLUDED.parsed, updated_at = NOW()
+         RETURNING *
+       )
+       SELECT upserted.*, existing.storage_path AS previous_storage_path FROM upserted LEFT JOIN existing ON TRUE`,
+      [req.user.id, req.file.originalname, req.file.mimetype, storagePath, req.file.size, req.body.rawText || '', JSON.stringify(parsed)]
+    );
+    oldStoragePath = result.rows[0].previous_storage_path;
+    if (oldStoragePath === storagePath) oldStoragePath = null;
+    const resume = serializeResume(result.rows[0]);
+    if (oldStoragePath) {
+      const { error } = await storage.remove([oldStoragePath]);
+      if (error) console.error(`Unable to remove replaced resume object: ${error.message}`);
+    }
+    return res.json({ resume });
+  } catch (error) {
+    console.error(`Unable to save resume metadata: ${error.message}`);
+    const { error: cleanupError } = await storage.remove([storagePath]);
+    if (cleanupError) console.error(`Unable to clean up orphaned resume object: ${cleanupError.message}`);
+    return res.status(500).json({ message: 'Unable to save the resume. Please try again.' });
+  }
 });
 
 router.put('/', authMiddleware, async (req, res) => {
@@ -270,8 +301,30 @@ router.put('/', authMiddleware, async (req, res) => {
 });
 
 router.delete('/', authMiddleware, async (req, res) => {
-  await pool.query('DELETE FROM resumes WHERE user_id = $1', [req.user.id]);
-  res.json({ message: 'Resume removed.' });
+  try {
+    const result = await pool.query('SELECT storage_path FROM resumes WHERE user_id = $1', [req.user.id]);
+    const resume = result.rows[0];
+    if (!resume) return res.json({ message: 'Resume removed.' });
+    if (resume.storage_path) {
+      const { error } = await getSupabaseClient().storage.from(getStorageBucket()).remove([resume.storage_path]);
+      if (error) {
+        console.error(`Unable to remove resume from Supabase: ${error.message}`);
+        return res.status(502).json({ message: 'Unable to remove the resume file. Please try again.' });
+      }
+    }
+    await pool.query('DELETE FROM resumes WHERE user_id = $1', [req.user.id]);
+    return res.json({ message: 'Resume removed.' });
+  } catch (error) {
+    console.error(`Unable to delete resume: ${error.message}`);
+    return res.status(500).json({ message: 'Unable to remove the resume. Please try again.' });
+  }
+});
+
+router.use((error, req, res, next) => {
+  if (error instanceof multer.MulterError && error.code === 'LIMIT_FILE_SIZE') {
+    return res.status(400).json({ message: 'Resume file must be under 8 MB.' });
+  }
+  return next(error);
 });
 
 module.exports = router;
