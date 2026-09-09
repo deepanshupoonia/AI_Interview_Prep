@@ -1423,6 +1423,62 @@ const getSheetPercent = (sheetProgress, key) => {
   return 0;
 };
 
+const buildStudyPath = ({ weakTopics, subjects }) => {
+  const topicPath = weakTopics
+    .filter((topic) => topic.answeredCount > 0 || topic.sheetProgress < 70)
+    .slice(0, 4)
+    .map((topic, index) => ({
+      priority: index + 1,
+      subject: topic.subject,
+      topic: topic.topic,
+      rating: topic.rating,
+      interviewScore: topic.interviewScore,
+      sheetProgress: topic.sheetProgress,
+      reason: topic.interviewScore !== null && topic.interviewScore < 45
+        ? 'Interview answers need stronger explanations and recall.'
+        : 'Preparation progress or interview evidence is below the practice threshold.',
+      action: topic.subject === 'DSA'
+        ? 'Complete and explain problems from this topic, then retry a timed question.'
+        : `Review ${topic.topic}, write a short explanation, and practice one interview prompt.`,
+      route: topic.subject === 'DSA'
+        ? '/sections/dsa'
+        : `/sections/${topic.subject === 'OOP' ? 'oops' : topic.subject.toLowerCase()}`
+    }));
+
+  if (topicPath.length > 0) return topicPath;
+
+  return subjects
+    .filter((subject) => subject.answeredCount > 0 || subject.sheetProgress < 70)
+    .slice(0, 3)
+    .map((subject, index) => ({
+      priority: index + 1,
+      subject: subject.subject,
+      topic: subject.label,
+      rating: subject.rating,
+      interviewScore: subject.interviewScore,
+      sheetProgress: subject.sheetProgress,
+      reason: 'Build a baseline by reviewing this subject and completing one practice session.',
+      action: `Review the ${subject.label} materials and complete a focused mock interview.`,
+      route: `/sections/${subject.subject === 'OOP' ? 'oops' : subject.subject.toLowerCase()}`
+    }));
+};
+
+const saveLearningRecommendation = async ({ userId, studyPath, summary, sourceSessionId }) => {
+  const result = await pool.query(
+    `INSERT INTO learning_recommendations (user_id, summary, study_path, source_session_id, updated_at)
+     VALUES ($1, $2, $3, $4, NOW())
+     ON CONFLICT (user_id)
+     DO UPDATE SET summary = EXCLUDED.summary,
+                   study_path = EXCLUDED.study_path,
+                   source_session_id = EXCLUDED.source_session_id,
+                   updated_at = NOW()
+     RETURNING summary, study_path, source_session_id, updated_at`,
+    [userId, summary, JSON.stringify(studyPath), sourceSessionId]
+  );
+
+  return result.rows[0];
+};
+
 const buildRating = ({ interviewScore, sheetScore }) => {
   if (interviewScore === null && sheetScore === null) return 0;
   if (interviewScore === null) return Math.round(sheetScore);
@@ -2111,6 +2167,16 @@ router.post('/analytics', authMiddleware, async (req, res) => {
 
     const strongTopics = topics.filter((topic) => topic.rating >= 70).sort((a, b) => b.rating - a.rating).slice(0, 3);
     const weakTopics = topics.filter((topic) => topic.rating < 70).slice(0, 4);
+    const recommendation = weakTopics.length > 0
+      ? `Prioritize ${weakTopics[0].topic} next.`
+      : 'Complete one interview and mark sheet progress to unlock better recommendations.';
+    const studyPath = buildStudyPath({ weakTopics, subjects });
+    const savedRecommendation = await saveLearningRecommendation({
+      userId: req.user.id,
+      studyPath,
+      summary: recommendation,
+      sourceSessionId: scoreTrend[scoreTrend.length - 1]?.sessionId || null
+    });
 
     res.json({
       subjects,
@@ -2121,13 +2187,35 @@ router.post('/analytics', authMiddleware, async (req, res) => {
       scoreTrend,
       improvementHistory,
       lowestSubjects: subjects.slice(0, 3),
-      recommendation: weakTopics.length > 0
-        ? `Prioritize ${weakTopics[0].topic} next.`
-        : 'Complete one interview and mark sheet progress to unlock better recommendations.'
+      recommendation,
+      studyPath,
+      recommendationUpdatedAt: savedRecommendation.updated_at
     });
   } catch (err) {
     console.error(err.message);
     res.status(500).json({ message: 'Unable to build weakness analytics.' });
+  }
+});
+
+router.get('/recommendations', authMiddleware, async (req, res) => {
+  try {
+    const result = await pool.query(
+      `SELECT summary, study_path, source_session_id, updated_at
+       FROM learning_recommendations
+       WHERE user_id = $1`,
+      [req.user.id]
+    );
+
+    const row = result.rows[0];
+    res.json({
+      summary: row?.summary || 'Complete an interview to generate your study path.',
+      studyPath: row?.study_path || [],
+      sourceSessionId: row?.source_session_id || null,
+      updatedAt: row?.updated_at || null
+    });
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).json({ message: 'Unable to load learning recommendations.' });
   }
 });
 

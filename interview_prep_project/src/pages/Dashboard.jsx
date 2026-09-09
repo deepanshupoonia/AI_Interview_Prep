@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { apiUrl, readApiResponse } from '../api';
 import { preparationSections } from '../data/prepSections';
-import { getOverallProgress, getProgress, getSectionProgress } from '../progress';
+import { getOverallProgress, getProgress, getProgressBySection, getSectionProgress } from '../progress';
 
 const interviewTopicSections = preparationSections.filter((section) => ['OOP', 'OS', 'DBMS', 'DSA'].includes(section.id));
 
@@ -58,6 +58,7 @@ const Dashboard = () => {
   const [isStartingInterview, setIsStartingInterview] = useState(false);
   const [isSubmittingAnswer, setIsSubmittingAnswer] = useState(false);
   const [progress, setProgress] = useState(() => getProgress());
+  const [recommendation, setRecommendation] = useState(null);
   const navigate = useNavigate();
 
   const subjectConfig = {
@@ -95,9 +96,40 @@ const Dashboard = () => {
     }
   }
 
+  async function refreshRecommendation() {
+    try {
+      const res = await fetch(apiUrl('/api/interview/recommendations'), {
+        headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+      });
+      if (res.ok) setRecommendation(await res.json());
+    } catch (err) {
+      console.error(err);
+    }
+  }
+
+  async function persistRecommendation() {
+    const res = await fetch(apiUrl('/api/interview/analytics'), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${localStorage.getItem('token')}`
+      },
+      body: JSON.stringify({ sheetProgress: getProgressBySection(preparationSections, getProgress()) })
+    });
+    const data = await readApiResponse(res);
+    if (res.ok) {
+      setRecommendation({
+        summary: data.recommendation,
+        studyPath: data.studyPath || [],
+        updatedAt: data.recommendationUpdatedAt
+      });
+    }
+  }
+
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchProfile();
+    refreshRecommendation();
     const refreshProgress = () => setProgress(getProgress());
 
     window.addEventListener('focus', refreshProgress);
@@ -308,6 +340,9 @@ const Dashboard = () => {
         completed: data.completed,
         averageScore: data.averageScore
       });
+      if (data.completed) {
+        persistRecommendation().catch((error) => console.error(error));
+      }
       setCurrentQuestion(data.nextQuestion || currentQuestion);
       setAnswer('');
       setCodeLanguage('python');
@@ -715,6 +750,33 @@ const Dashboard = () => {
                 </Link>
               </section>
             </div>
+
+            <section className="dashboard-recommendation">
+              <div className="section-library-header">
+                <div>
+                  <p className="eyebrow">Study Path</p>
+                  <h2>What to study next</h2>
+                </div>
+                <Link className="btn btn-secondary" to="/analytics">View analytics</Link>
+              </div>
+              <p>{recommendation?.summary || 'Complete an interview to generate your study path.'}</p>
+              {recommendation?.studyPath?.length > 0 ? (
+                <div className="study-path-list">
+                  {recommendation.studyPath.map((step) => (
+                    <article className="study-path-item" key={`${step.subject}-${step.topic}`}>
+                      <span>{step.priority}</span>
+                      <div>
+                        <strong>{step.topic}</strong>
+                        <p>{step.action}</p>
+                      </div>
+                      <Link to={step.route}>Open</Link>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <p className="empty-state inline-empty">Your next topics will appear here after the first completed mock interview.</p>
+              )}
+            </section>
 
           </div>
 

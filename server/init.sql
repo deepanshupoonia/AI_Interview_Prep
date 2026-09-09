@@ -69,6 +69,18 @@ CREATE TABLE IF NOT EXISTS interview_answers (
 CREATE INDEX IF NOT EXISTS idx_interview_answers_user_id
 ON interview_answers(user_id);
 
+CREATE TABLE IF NOT EXISTS learning_recommendations (
+    id SERIAL PRIMARY KEY,
+    user_id INT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+    summary TEXT NOT NULL,
+    study_path JSONB NOT NULL DEFAULT '[]'::jsonb,
+    source_session_id INT REFERENCES interview_sessions(id) ON DELETE SET NULL,
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_learning_recommendations_user_id
+ON learning_recommendations(user_id);
+
 CREATE TABLE IF NOT EXISTS resumes (
     id SERIAL PRIMARY KEY,
     user_id INT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,

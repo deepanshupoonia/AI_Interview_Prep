@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 require('dotenv').config();
 const { initializeSchema, ensureAdminAccount } = require('./bootstrap');
+const { connectRabbitMQ } = require('./rabbitmq');
 
 const app = express();
 
@@ -24,12 +25,13 @@ const PORT = process.env.PORT || 5000;
 
 initializeSchema()
   .then(() => ensureAdminAccount())
+  .then(() => connectRabbitMQ())
   .then(() => {
     app.listen(PORT, () => {
       console.log(`Server running on port ${PORT}`);
     });
   })
   .catch((error) => {
-    console.error('Failed to initialize database schema:', error.message);
+    console.error('Failed to initialize backend services:', error.message);
     process.exit(1);
   });
