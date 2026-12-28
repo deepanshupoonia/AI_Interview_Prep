@@ -69,20 +69,18 @@ The configured Gemini chat model is `gemini-3.8-flash` with a default temperatur
 
 ## Email-Verified Signup
 
-New signups request a six-digit email code before an account is created. The code is HMAC-hashed in PostgreSQL, expires after five minutes, permits five verification attempts, and can be resent after a 45-second cooldown. Signup, resend, verification, and login routes also have IP-based rate limits; per-email OTP attempts and resend cooldowns are enforced in PostgreSQL across backend instances.
+New signups request a six-digit email code before an account is created. The code is HMAC-hashed in PostgreSQL, expires after five minutes, permits five verification attempts, and can be resent after a 45-second cooldown. Signup, resend, verification, and login routes also have IP-based rate limits; per-email OTP attempts and resend cooldowns are enforced in PostgreSQL across backend instances. EmailJS delivers the code through the configured Gmail service; OTP generation and verification remain in this backend.
 
-Configure these variables in `server/.env` for local development and in the backend service's environment settings for deployment:
+Connect Gmail in EmailJS, create a template that sends to `{{to_email}}` and includes `{{to_name}}`, `{{otp}}`, `{{expiry_minutes}}`, and `{{app_name}}`, and select server-side or hybrid API access. Configure the following in `server/.env` locally and in the backend service's environment settings for deployment:
 
 ```env
-SMTP_HOST=
-SMTP_PORT=587
-SMTP_SECURE=false
-SMTP_USER=
-SMTP_PASS=
-SMTP_FROM=
+EMAILJS_SERVICE_ID=
+EMAILJS_TEMPLATE_ID=
+EMAILJS_PUBLIC_KEY=
+EMAILJS_PRIVATE_KEY=
 ```
 
-Use credentials from an SMTP provider. For Gmail, use an app password rather than your normal account password. `SMTP_FROM` can be the authenticated sender address; when omitted it defaults to `SMTP_USER`. `OTP_HASH_SECRET` is optional and should be a long random secret; when omitted, the existing `JWT_SECRET` is used to HMAC OTPs. Keep these settings only on the backend, never in Vite/Vercel frontend variables.
+EmailJS's private key must remain on the backend; do not add it to Vite/Vercel frontend variables. `OTP_HASH_SECRET` is optional and should be a long random secret; when omitted, the existing `JWT_SECRET` is used to HMAC OTPs.
 
 The backend applies the registration schema on startup through `server/init.sql` (`../server/init.sql` relative to this README). It creates `pending_registrations` and a case-insensitive unique index on user email. Before deploying to a database that may contain case-variant duplicate addresses, check and resolve them first:
 
