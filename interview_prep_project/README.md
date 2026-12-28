@@ -63,7 +63,9 @@ npm install
 npm start
 ```
 
-Required backend configuration includes `DATABASE_URL` and `JWT_SECRET`. Set `OPENAI_API_KEY` to enable LangChain/OpenAI generation and evaluation; local question and evaluation fallbacks remain available without it.
+Required backend configuration includes `DATABASE_URL`, `JWT_SECRET`, and `GOOGLE_API_KEY`. Gemini is the default provider for question generation, answer evaluation, hints, and study-material embeddings. Local question and evaluation fallbacks remain available when the Google API key is unavailable.
+
+The configured Gemini chat model is `gemini-3.8-flash` with a default temperature of `1.8`; selected interview tasks continue to use their own lower temperatures for more consistent structured outputs. RAG uses `gemini-embedding-001` with 1536 dimensions to match the existing pgvector column. `OPENAI_API_KEY` is not required with the Google providers enabled. Set `LLM_PROVIDER=openai` and `EMBEDDING_PROVIDER=openai` only if you intentionally want to use the OpenAI integrations.
 
 ## Email-Verified Signup
 
@@ -96,25 +98,30 @@ HAVING COUNT(*) > 1;
 The backend supports these LLM settings:
 
 ```env
+LLM_PROVIDER=google
+LLM_MODEL=gemini-3.8-flash
+LLM_TEMPERATURE=1.8
+GOOGLE_API_KEY=
+EMBEDDING_PROVIDER=google
+EMBEDDING_MODEL=gemini-embedding-001
+VECTOR_DIMENSIONS=1536
 OPENAI_API_KEY=
 OPENAI_API_BASE_URL=https://api.openai.com/v1
-LLM_MODEL=gpt-4.1-mini
+OPENAI_MODEL=gpt-4.1-mini
 LLM_TIMEOUT_MS=30000
-EMBEDDING_MODEL=text-embedding-3-small
-VECTOR_DIMENSIONS=1536
 TOP_K=5
 RAG_SIMILARITY_THRESHOLD=0.75
 CHUNK_SIZE=1000
 CHUNK_OVERLAP=200
 ```
 
-For a custom OpenAI-compatible provider, set `OPENAI_API_BASE_URL` to the provider's API base URL. Frontend API configuration uses `VITE_API_BASE_URL` when set.
+The OpenAI settings are optional and are only used when the corresponding provider is explicitly selected. Frontend API configuration uses `VITE_API_BASE_URL` when set.
 
 ## Phase 4 Embedding Status
 
-When `OPENAI_API_KEY` is configured, document ingestion generates `text-embedding-3-small` embeddings in batches and stores them in Neon `document_chunks` using pgvector with 1536 dimensions. Re-ingesting a material transactionally replaces the material's previous chunks.
+When `GOOGLE_API_KEY` is configured, document ingestion generates `gemini-embedding-001` embeddings in batches and stores them in Neon `document_chunks` using pgvector with 1536 dimensions. Re-ingesting a material transactionally replaces the material's previous chunks.
 
-Set `EMBEDDING_MODEL` and `VECTOR_DIMENSIONS` only together. The selected model dimensions must match the pgvector column and the environment configuration.
+Set `EMBEDDING_MODEL` and `VECTOR_DIMENSIONS` only together. The selected model dimensions must match the pgvector column and the environment configuration. After switching embedding providers or models, re-ingest each active study material so its chunks are embedded in the new model's vector space; retrieval ignores chunks stored under a different embedding model.
 
 ## Phase 5 RAG Retrieval
 

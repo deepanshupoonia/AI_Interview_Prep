@@ -3,7 +3,13 @@ const assert = require('node:assert/strict');
 
 const { normalizeText, extractText } = require('../services/textExtractionService');
 const { splitTextIntoChunks, splitPagesIntoChunks } = require('../services/textChunkingService');
-const { getEmbeddingConfig, isEmbeddingConfigured } = require('../services/embeddingService');
+const {
+  getEmbeddingConfig,
+  getEmbeddingProvider,
+  createEmbeddingModel,
+  isEmbeddingConfigured
+} = require('../services/embeddingService');
+const { GoogleGenerativeAIEmbeddings } = require('@langchain/google-genai');
 const { toVectorLiteral } = require('../services/vectorStoreService');
 const {
   getTopK,
@@ -82,19 +88,30 @@ test('page-aware chunking uses global indexes', async () => {
   assert.deepEqual(chunks.map((chunk) => chunk.metadata.pageNumber), [1, 2]);
 });
 
-test('embedding configuration defaults to text-embedding-3-small and 1536 dimensions', () => {
+test('Gemini embeddings use a 1536-dimensional retrieval vector', () => {
   const previousModel = process.env.EMBEDDING_MODEL;
   const previousDimensions = process.env.VECTOR_DIMENSIONS;
-  delete process.env.EMBEDDING_MODEL;
-  delete process.env.VECTOR_DIMENSIONS;
+  const previousProvider = process.env.EMBEDDING_PROVIDER;
+  const previousKey = process.env.GOOGLE_API_KEY;
+  process.env.EMBEDDING_PROVIDER = 'google';
+  process.env.GOOGLE_API_KEY = 'test-google-key';
+  process.env.EMBEDDING_MODEL = 'gemini-embedding-001';
+  process.env.VECTOR_DIMENSIONS = '1536';
 
-  assert.equal(getEmbeddingConfig().model, 'text-embedding-3-small');
+  assert.equal(getEmbeddingProvider(), 'google');
+  assert.equal(getEmbeddingConfig().model, 'gemini-embedding-001');
   assert.equal(getEmbeddingConfig().dimensions, 1536);
+  assert.ok(createEmbeddingModel() instanceof GoogleGenerativeAIEmbeddings);
+  assert.ok(createEmbeddingModel('RETRIEVAL_QUERY') instanceof GoogleGenerativeAIEmbeddings);
 
   if (previousModel === undefined) delete process.env.EMBEDDING_MODEL;
   else process.env.EMBEDDING_MODEL = previousModel;
   if (previousDimensions === undefined) delete process.env.VECTOR_DIMENSIONS;
   else process.env.VECTOR_DIMENSIONS = previousDimensions;
+  if (previousProvider === undefined) delete process.env.EMBEDDING_PROVIDER;
+  else process.env.EMBEDDING_PROVIDER = previousProvider;
+  if (previousKey === undefined) delete process.env.GOOGLE_API_KEY;
+  else process.env.GOOGLE_API_KEY = previousKey;
 });
 
 test('vector literals use pgvector array syntax', () => {
@@ -103,10 +120,14 @@ test('vector literals use pgvector array syntax', () => {
 
 test('embedding configuration requires an API key', () => {
   const previousKey = process.env.OPENAI_API_KEY;
+  const previousProvider = process.env.EMBEDDING_PROVIDER;
+  process.env.EMBEDDING_PROVIDER = 'openai';
   delete process.env.OPENAI_API_KEY;
   assert.equal(isEmbeddingConfigured(), false);
   if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
   else process.env.OPENAI_API_KEY = previousKey;
+  if (previousProvider === undefined) delete process.env.EMBEDDING_PROVIDER;
+  else process.env.EMBEDDING_PROVIDER = previousProvider;
 });
 
 test('retrieval settings use safe defaults', () => {

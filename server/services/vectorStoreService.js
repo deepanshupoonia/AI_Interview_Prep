@@ -47,7 +47,10 @@ const replaceDocumentEmbeddings = async ({ material, chunks }) => {
           material.subject_slug,
           chunk.text,
           toVectorLiteral(embeddings[index]),
-          JSON.stringify(chunk.metadata),
+          JSON.stringify({
+            ...chunk.metadata,
+            embeddingModel: getEmbeddingConfig().model
+          }),
           chunk.chunkIndex
         ]
       );

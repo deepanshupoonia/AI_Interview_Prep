@@ -1869,7 +1869,7 @@ router.post('/start', authMiddleware, async (req, res) => {
       interviewType,
       totalQuestions,
       question: getCurrentQuestion(session),
-      provider: process.env.OPENAI_API_KEY ? 'ai' : 'local'
+      provider: isLlmConfigured() ? 'ai' : 'local'
     });
   } catch (err) {
     console.error(err.message);

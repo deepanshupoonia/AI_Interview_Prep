@@ -3,7 +3,7 @@ const { getSupabaseClient, getStorageBucket } = require('../config/supabase');
 const { extractText } = require('./textExtractionService');
 const { splitPagesIntoChunks } = require('./textChunkingService');
 const { replaceDocumentEmbeddings } = require('./vectorStoreService');
-const { isEmbeddingConfigured } = require('./embeddingService');
+const { getEmbeddingProvider, isEmbeddingConfigured } = require('./embeddingService');
 
 const getMaterial = async (materialId) => {
   const result = await pool.query(
@@ -93,7 +93,7 @@ const ingestStudyMaterial = async (materialId) => {
         `UPDATE study_materials SET embedding_status = 'pending', updated_at = NOW() WHERE id = $1`,
         [materialId]
       );
-      embedding = { status: 'pending', message: 'OPENAI_API_KEY is not configured.' };
+      embedding = { status: 'pending', message: `${getEmbeddingProvider()} embeddings are not configured.` };
     }
 
     return {

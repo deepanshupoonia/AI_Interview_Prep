@@ -1,5 +1,5 @@
 const pool = require('../db');
-const { embedQuery, isEmbeddingConfigured } = require('./embeddingService');
+const { embedQuery, getEmbeddingConfig, isEmbeddingConfigured } = require('./embeddingService');
 
 const getPositiveInteger = (value, fallback) => {
   const parsed = Number.parseInt(value, 10);
@@ -36,7 +36,8 @@ const retrieveRelevantChunks = async ({
     'm.status = \'active\'',
     '(c.user_id = $1 OR (c.user_id IS NULL AND m.visibility = \'public\'))'
   ];
-  const values = [userId, vectorLiteral];
+  const values = [userId, vectorLiteral, getEmbeddingConfig().model];
+  filters.push(`c.metadata->>'embeddingModel' = $${values.length}`);
 
   if (subject) {
     const subjects = (Array.isArray(subject) ? subject : String(subject).split(/[\s,]+/))
