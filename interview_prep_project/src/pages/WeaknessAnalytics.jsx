@@ -5,6 +5,7 @@ import { preparationSections } from '../data/prepSections';
 import { getProgress, getProgressBySection } from '../progress';
 
 const getRatingClass = (rating) => {
+  if (rating === null || rating === undefined) return 'no-data';
   if (rating < 45) return 'weak';
   if (rating < 70) return 'practice';
   return 'strong';
@@ -72,7 +73,7 @@ const TopicList = ({ title, topics, emptyText }) => (
               <h4>{topic.topic}</h4>
               <p>{topic.answeredCount} related {topic.answeredCount === 1 ? 'answer' : 'answers'}</p>
             </div>
-            <strong>{topic.rating}</strong>
+            <strong>{topic.rating ?? '—'}</strong>
           </article>
         ))}
       </div>
@@ -86,11 +87,19 @@ const WeaknessAnalytics = () => {
   const [analytics, setAnalytics] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const assessedSubjectCount = analytics?.subjects?.filter((subject) => (
+    subject.answeredCount > 0 || subject.sheetProgress !== null
+  )).length || 0;
 
   useEffect(() => {
     const fetchAnalytics = async () => {
       try {
-        const sheetProgress = getProgressBySection(preparationSections, getProgress());
+        const progress = getProgress();
+        const sectionProgress = getProgressBySection(preparationSections, progress);
+        const sheetProgress = Object.fromEntries(preparationSections.map((section) => {
+          const hasCompletedItems = Object.values(progress[section.id] || {}).some(Boolean);
+          return [section.id, hasCompletedItems ? sectionProgress[section.id] : null];
+        }));
         const res = await fetch(apiUrl('/api/interview/analytics'), {
           method: 'POST',
           headers: {
@@ -163,6 +172,18 @@ const WeaknessAnalytics = () => {
                 <span>Recent avg</span>
                 <strong>{analytics.improvementHistory?.recentAverage ?? '-'}</strong>
               </article>
+              <article className="performance-stat">
+                <span>Completed interviews</span>
+                <strong>{analytics.improvementHistory?.totalSessions ?? 0}</strong>
+              </article>
+              <article className="performance-stat">
+                <span>Subjects with data</span>
+                <strong>{assessedSubjectCount} / {analytics.subjects.length}</strong>
+              </article>
+              <article className="performance-stat">
+                <span>Topics to practice</span>
+                <strong>{analytics.weakTopics.length}</strong>
+              </article>
             </div>
 
             <TrendChart points={analytics.scoreTrend} />
@@ -185,11 +206,17 @@ const WeaknessAnalytics = () => {
                       <span className="prep-meta">{subject.subject}</span>
                       <h3>{subject.label}</h3>
                     </div>
-                    <strong>{subject.rating}</strong>
+                    <strong className={getRatingClass(subject.rating)}>{subject.rating ?? '—'}</strong>
                   </div>
                   <MetricBar label="Interview score" value={subject.interviewScore} />
                   <MetricBar label="Sheet progress" value={subject.sheetProgress} />
-                  <p>{subject.gap > 15 ? 'Practice timed verbal explanations for this subject.' : 'Interview score and preparation progress are reasonably aligned.'}</p>
+                  <p>{subject.gap === null
+                    ? 'Complete an interview or update preparation progress to compare these signals.'
+                    : subject.gap > 15
+                      ? 'Preparation progress is ahead of interview performance; practice timed verbal explanations.'
+                      : subject.gap < -15
+                        ? 'Interview performance is ahead of tracked preparation progress; keep your study plan current.'
+                        : 'Interview score and preparation progress are reasonably aligned.'}</p>
                 </article>
               ))}
             </div>
@@ -216,27 +243,31 @@ const WeaknessAnalytics = () => {
                 <p className="eyebrow">Weak Areas</p>
                 <h2>Priority topics</h2>
               </div>
-              <p>Lower rating means the topic needs more practice.</p>
+              <p>Only topics with interview or preparation data and a rating below 70 are listed here.</p>
             </div>
 
-            <div className="weak-area-grid">
-              {analytics.weakAreas.map((area) => (
-                <article className={`weak-area-card ${getRatingClass(area.rating)}`} key={area.topic}>
-                  <div className="weak-area-score">
-                    <span>{area.rating}</span>
-                    <small>/ 100</small>
-                  </div>
-                  <div>
-                    <p className="prep-meta">{area.subject}</p>
-                    <h3>{area.topic}</h3>
-                    <strong>{area.status}</strong>
-                  </div>
-                  <MetricBar label="Interview score" value={area.interviewScore} />
-                  <MetricBar label="Sheet progress" value={area.sheetProgress} />
-                  <p>{area.answeredCount} related interview {area.answeredCount === 1 ? 'answer' : 'answers'} found.</p>
-                </article>
-              ))}
-            </div>
+            {analytics.weakAreas.length ? (
+              <div className="weak-area-grid">
+                {analytics.weakAreas.map((area) => (
+                  <article className={`weak-area-card ${getRatingClass(area.rating)}`} key={area.topic}>
+                    <div className="weak-area-score">
+                      <span>{area.rating}</span>
+                      <small>/ 100</small>
+                    </div>
+                    <div>
+                      <p className="prep-meta">{area.subject}</p>
+                      <h3>{area.topic}</h3>
+                      <strong>{area.status}</strong>
+                    </div>
+                    <MetricBar label="Interview score" value={area.interviewScore} />
+                    <MetricBar label="Sheet progress" value={area.sheetProgress} />
+                    <p>{area.answeredCount} related interview {area.answeredCount === 1 ? 'answer' : 'answers'} found.</p>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <p className="empty-state inline-empty">No rated topic currently falls below the practice threshold.</p>
+            )}
           </section>
 
           <section className="analytics-panel">
@@ -261,7 +292,7 @@ const WeaknessAnalytics = () => {
                     <MetricBar label="Sheet" value={subject.sheetProgress} />
                   </div>
                   <div className={`rating-pill ${getRatingClass(subject.rating)}`}>
-                    {subject.rating}
+                    {subject.rating ?? '—'}
                   </div>
                 </article>
               ))}

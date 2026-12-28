@@ -1689,6 +1689,67 @@ textarea:disabled {
   box-shadow: var(--soft-shadow);
 }
 
+.resume-preview-backdrop {
+  position: fixed;
+  z-index: 1000;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgb(15 23 42 / 68%);
+}
+
+.resume-preview-dialog {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  gap: 1rem;
+  width: min(100%, 1000px);
+  height: min(90vh, 900px);
+  padding: 1.2rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--soft-shadow);
+}
+
+.resume-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.resume-preview-header h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.resume-preview-frame {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.resume-text-preview {
+  overflow: auto;
+  padding: 1rem;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.resume-text-preview pre {
+  margin: 0;
+  color: var(--text);
+  font: inherit;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .resume-upload-row {
   display: grid;
   gap: 0.55rem;
@@ -3006,6 +3067,10 @@ textarea:disabled {
   gap: 1rem;
   margin-top: 1.2rem;
   padding: 1.2rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--soft-shadow);
 }
 
 .performance-overview-grid,
@@ -3124,6 +3189,12 @@ textarea:disabled {
   text-align: center;
 }
 
+.comparison-card-header strong.no-data {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #64748b;
+}
+
 .comparison-card p {
   color: var(--muted);
   font-size: 0.9rem;
@@ -3185,6 +3256,14 @@ textarea:disabled {
 .topic-insight-card.practice strong {
   background: #fffbeb;
   color: #a16207;
+}
+
+.topic-insight-card.no-data strong,
+.rating-pill.no-data,
+.weak-area-card.no-data .weak-area-score {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  color: #64748b;
 }
 
 .weak-area-grid {
@@ -3265,6 +3344,17 @@ textarea:disabled {
   background: #f0fdf4;
   border-color: #bbf7d0;
   color: var(--success);
+}
+
+@media (max-width: 640px) {
+  .resume-preview-dialog {
+    height: 94vh;
+    padding: 0.85rem;
+  }
+
+  .resume-preview-header {
+    align-items: flex-start;
+  }
 }
 
 @media (max-width: 900px) {

@@ -26,14 +26,19 @@ const ResumePage = () => {
   const [loading, setLoading] = useState(true);
   const [parsing, setParsing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [previewUrl, setPreviewUrl] = useState('');
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState('');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
   const viewResume = async () => {
     setError('');
-    // Open immediately while this click is still a user gesture. Opening only
-    // after await fetch is treated as a popup and is blocked by many browsers.
-    const resumeWindow = window.open('', '_blank');
+    setPreviewOpen(true);
+    setPreviewLoading(true);
+    setPreviewUrl('');
+    setPreviewError('');
 
     try {
       const res = await fetch(apiUrl('/api/resume/file'), {
@@ -46,14 +51,11 @@ const ResumePage = () => {
 
       const data = await readApiResponse(res);
       if (!data.signedUrl) throw new Error('The resume link could not be created.');
-      if (resumeWindow) {
-        resumeWindow.location.replace(data.signedUrl);
-      } else {
-        window.location.assign(data.signedUrl);
-      }
+      setPreviewUrl(data.signedUrl);
     } catch (viewError) {
-      resumeWindow?.close();
-      setError(viewError.message || 'Unable to open resume.');
+      setPreviewError(viewError.message || 'Unable to load the saved resume file.');
+    } finally {
+      setPreviewLoading(false);
     }
   };
 
@@ -146,7 +148,7 @@ const ResumePage = () => {
         headers: file
           ? { Authorization: `Bearer ${localStorage.getItem('token')}` }
           : { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
-        body: JSON.stringify(body)
+        body
       });
       const data = await readApiResponse(res);
 
@@ -201,7 +203,7 @@ const ResumePage = () => {
         <div>
           <p className="eyebrow">Resume</p>
           <h1>Resume profile</h1>
-          <p>Upload one PDF or DOCX resume. It is saved automatically and used for project- and skill-based interviews.</p>
+          <p>Upload one PDF or DOCX resume, preview it here, and use its saved experience, projects, and skills in resume-based interviews.</p>
         </div>
         <div className="progress-summary">
           <span>{resume ? 'Saved' : 'New'}</span>
@@ -256,6 +258,40 @@ const ResumePage = () => {
           )}
         </div>
       </section>
+
+      {previewOpen && (
+        <div className="resume-preview-backdrop" role="presentation" onClick={() => setPreviewOpen(false)}>
+          <section
+            className="resume-preview-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Saved resume preview"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <header className="resume-preview-header">
+              <div>
+                <p className="eyebrow">Saved Resume</p>
+                <h2>{resume?.fileName || 'Resume preview'}</h2>
+              </div>
+              <button className="btn btn-secondary" type="button" onClick={() => setPreviewOpen(false)}>Close</button>
+            </header>
+            {previewLoading ? (
+              <div className="loading-state">Loading resume preview...</div>
+            ) : (
+              <>
+                {previewError && <p className="error-text">{previewError} Showing extracted text instead.</p>}
+                {resume?.mimeType === 'application/pdf' && previewUrl ? (
+                  <iframe className="resume-preview-frame" src={previewUrl} title="Saved PDF resume" />
+                ) : (
+                  <div className="resume-text-preview">
+                    {rawText ? <pre>{rawText}</pre> : <p>No extracted resume text is available to preview.</p>}
+                  </div>
+                )}
+              </>
+            )}
+          </section>
+        </div>
+      )}
     </div>
   );
 };

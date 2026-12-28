@@ -6,13 +6,13 @@ AI Interview Prep is a full-stack interview practice workspace. Students can pre
 - JWT authentication, registration, profile and account settings.
 - Timed mock interviews for core subjects, mixed interviews, and resume-based interviews.
 - AI question generation and answer evaluation with a local fallback when an AI provider is unavailable.
-- Follow-up questions, per-answer scores, feedback, strengths, improvements, and coding questions with visible test cases.
+- Contextual follow-up questions checked against the session's earlier prompts, per-answer feedback, and coding questions with visible test cases.
 - Persistent interview sessions, questions, answers, completion scores, and interview history in PostgreSQL.
 - Preparation sections for DSA, HR, OOPS, OS, and DBMS, with local completion tracking.
 - Company-wise DSA question lists for Google, Arista, Amazon, Flipkart, Apple, Meesho, Intel, Nvidia, and Salesforce.
-- Weakness analytics combining interview scores, subject/topic signals, and preparation-sheet progress.
+- Weakness analytics combining interview scores, subject/topic signals, and preparation-sheet progress while distinguishing missing data from zero progress.
 - A persisted, structured study path that prioritizes weak topics and links back to the relevant preparation section.
-- Resume upload, parsing, storage, and resume-based interview questions.
+- Resume upload, parsing, storage, an in-site PDF/text preview, and questions grounded in saved resume details.
 - Role-protected admin dashboard for subjects, prompts, study materials, question banks, settings, and jobs.
 ## Project Structure
 

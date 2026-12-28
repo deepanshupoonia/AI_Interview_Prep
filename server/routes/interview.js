@@ -13,6 +13,7 @@ const {
   adaptLevel,
   buildAdaptiveContext
 } = require('../services/adaptiveInterviewService');
+const { isRepeatedQuestion } = require('../services/questionSimilarityService');
 const {
   loadConversationHistory,
   loadSessionSummary,
@@ -1253,81 +1254,93 @@ const evaluateWithAi = async ({ answer, question, ragContext = '' }) => {
 
 const getFollowUpFocus = ({ answer, question, evaluation }) => {
   const text = `${question.questionText} ${answer}`.toLowerCase();
-  const improvements = evaluation?.improvements?.[0] || 'Add a concrete edge case or tradeoff.';
 
   if (/binary\s*search|sorted|mid|left|right/.test(text)) {
-    return {
+    return [{
       prompt: 'You mentioned binary search. Walk me through the edge cases that can break a binary search implementation, and explain how you would avoid an infinite loop.',
       keywords: ['edge', 'case', 'mid', 'overflow', 'left', 'right', 'loop', 'sorted', 'complexity']
-    };
+    }];
   }
 
   if (/complexity|time|space|big\s*o|o\(/.test(text)) {
-    return {
-      prompt: `You discussed complexity. Can you justify the time and space complexity more rigorously, including the best, average, and worst case when they differ?`,
+    return [{
+      prompt: 'You discussed complexity. Can you justify the time and space complexity, including best, average, and worst cases where they differ?',
       keywords: ['time', 'space', 'best', 'average', 'worst', 'complexity', 'tradeoff']
-    };
+    }];
   }
 
   if (/example|application|real|scenario|system/.test(text)) {
-    return {
+    return [{
       prompt: 'Take the practical example you gave and explain what would change if the input size, concurrency, or failure cases increased significantly.',
       keywords: ['scale', 'input', 'concurrency', 'failure', 'tradeoff', 'design']
-    };
+    }];
   }
 
   if (/deadlock|mutex|semaphore|thread|process/.test(text)) {
-    return {
+    return [{
       prompt: 'Let us go one level deeper: what edge case or failure mode would you watch for in this operating-system scenario, and how would you prevent it?',
       keywords: ['deadlock', 'race', 'starvation', 'synchronization', 'prevention', 'edge']
-    };
+    }];
   }
 
   if (/index|transaction|join|normalization|sql|database/.test(text)) {
-    return {
+    return [{
       prompt: 'Suppose this database design is under heavy production traffic. What tradeoffs would you consider around consistency, indexing, and query performance?',
       keywords: ['consistency', 'index', 'query', 'transaction', 'performance', 'tradeoff']
-    };
+    }];
   }
 
-  return {
-    prompt: `I want to probe your depth on that answer. ${improvements} Can you refine your explanation with one edge case, one tradeoff, and one practical example?`,
-    keywords: ['edge', 'tradeoff', 'example', 'complexity', 'practical', 'reasoning']
-  };
+  const uncoveredPoint = evaluation?.missing_points?.[0] || evaluation?.improvements?.[0];
+  return [
+    ...(uncoveredPoint ? [{
+      prompt: `Your answer did not fully address "${uncoveredPoint}". Can you explain that point with a concrete example?`,
+      keywords: ['clarification', 'example', 'reasoning']
+    }] : []),
+    {
+      prompt: 'What edge case or tradeoff could change your approach, and how would you handle it?',
+      keywords: ['edge case', 'tradeoff', 'approach', 'reasoning']
+    }
+  ];
 };
 
 const generateAiFollowUp = async ({
   answer,
   question,
   evaluation,
+  previousQuestions,
   ragContext = '',
   adaptiveContext = ''
 }) => {
   if (!isLlmConfigured()) return null;
 
-  const parsed = await invokeStructured([
-    {
-      role: 'system',
-      content: `${prompts.FOLLOW_UP_SYSTEM}\n\nAdaptive interview context:\n${adaptiveContext}\n\nRelevant uploaded study material:\n${ragContext || 'No relevant uploaded study material was retrieved.'}`
-    },
-    {
-      role: 'user',
-      content: `Original question: ${question.questionText}\nCandidate answer: ${answer}\nEvaluation: ${evaluation.feedback}\nStrengths: ${(evaluation.strengths || []).join('; ')}\nMissing points: ${(evaluation.missing_points || []).join('; ')}\nCreate one contextual follow-up question.`
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const parsed = await invokeStructured([
+      {
+        role: 'system',
+        content: `${prompts.FOLLOW_UP_SYSTEM}\n\nAdaptive interview context:\n${adaptiveContext}\n\nRelevant uploaded study material:\n${ragContext || 'No relevant uploaded study material was retrieved.'}`
+      },
+      {
+        role: 'user',
+        content: `Original question: ${question.questionText}\nCandidate answer: ${answer}\nEvaluation: ${evaluation.feedback}\nStrengths: ${(evaluation.strengths || []).join('; ')}\nMissing points: ${(evaluation.missing_points || []).join('; ')}\nQuestions already asked in this interview:\n${previousQuestions.map((item) => `- ${item}`).join('\n')}\n${attempt ? 'The previous candidate question was too similar to an earlier question. Choose a different angle and wording.' : ''}\nCreate one contextual follow-up question that probes an uncovered gap without repeating any listed question.`
+      }
+    ], schemas.followUpSchema, { temperature: attempt ? 0.6 : 0.35 });
+
+    if (parsed?.questionText && !isRepeatedQuestion(parsed.questionText, previousQuestions)) {
+      return {
+        prompt: parsed.questionText,
+        keywords: Array.isArray(parsed.keywords) ? parsed.keywords.slice(0, 10) : []
+      };
     }
-  ], schemas.followUpSchema, { temperature: 0.35 });
+  }
 
-  if (!parsed?.questionText) return null;
-
-  return {
-    prompt: parsed.questionText,
-    keywords: Array.isArray(parsed.keywords) ? parsed.keywords.slice(0, 10) : []
-  };
+  return null;
 };
 
 const buildFollowUpQuestion = async ({
   answer,
   question,
   evaluation,
+  previousQuestions = [],
   ragContext = '',
   adaptiveContext = '',
   adaptiveLevel = question.level
@@ -1339,6 +1352,7 @@ const buildFollowUpQuestion = async ({
       answer,
       question,
       evaluation,
+      previousQuestions,
       ragContext,
       adaptiveContext
     });
@@ -1347,8 +1361,11 @@ const buildFollowUpQuestion = async ({
   }
 
   if (!followUp) {
-    followUp = getFollowUpFocus({ answer, question, evaluation });
+    followUp = getFollowUpFocus({ answer, question, evaluation })
+      .find((candidate) => !isRepeatedQuestion(candidate.prompt, previousQuestions));
   }
+
+  if (!followUp) return null;
 
   return {
     id: `followup-${Date.now()}-${Math.random().toString(16).slice(2)}`,
@@ -1429,7 +1446,7 @@ const loadPersistedInterviewState = async (sessionId, userId) => {
     starterCode: metadata.starterCode || '',
     testCases: Array.isArray(metadata.testCases) ? metadata.testCases : [],
     hint: metadata.hint || '',
-    isFollowUp: row.position > 1 && row.question_text.startsWith('I want')
+    isFollowUp: Boolean(metadata.isFollowUp)
     };
   });
 
@@ -1449,8 +1466,8 @@ const loadPersistedInterviewState = async (sessionId, userId) => {
     currentIndex: currentIndex === -1 ? questions.length : currentIndex,
     questions,
     answers: [],
-    followUpsAsked: 0,
-    maxFollowUps: Math.min(questions.length, 6)
+    followUpsAsked: questions.filter((question) => question.isFollowUp).length,
+    maxFollowUps: 6
   };
 };
 
@@ -1524,12 +1541,12 @@ const getSheetPercent = (sheetProgress, key) => {
   const value = sheetProgress?.[key];
   if (typeof value === 'number') return toPercent(value);
   if (value && typeof value.percent === 'number') return toPercent(value.percent);
-  return 0;
+  return null;
 };
 
 const buildStudyPath = ({ weakTopics, subjects }) => {
   const topicPath = weakTopics
-    .filter((topic) => topic.answeredCount > 0 || topic.sheetProgress < 70)
+    .filter((topic) => topic.answeredCount > 0 || (topic.sheetProgress !== null && topic.sheetProgress < 70))
     .slice(0, 4)
     .map((topic, index) => ({
       priority: index + 1,
@@ -1552,7 +1569,7 @@ const buildStudyPath = ({ weakTopics, subjects }) => {
   if (topicPath.length > 0) return topicPath;
 
   return subjects
-    .filter((subject) => subject.answeredCount > 0 || subject.sheetProgress < 70)
+    .filter((subject) => subject.answeredCount > 0 || (subject.sheetProgress !== null && subject.sheetProgress < 70))
     .slice(0, 3)
     .map((subject, index) => ({
       priority: index + 1,
@@ -1584,7 +1601,7 @@ const saveLearningRecommendation = async ({ userId, studyPath, summary, sourceSe
 };
 
 const buildRating = ({ interviewScore, sheetScore }) => {
-  if (interviewScore === null && sheetScore === null) return 0;
+  if (interviewScore === null && sheetScore === null) return null;
   if (interviewScore === null) return Math.round(sheetScore);
   if (sheetScore === null) return Math.round(interviewScore);
   return Math.round((interviewScore * 0.65) + (sheetScore * 0.35));
@@ -1593,11 +1610,25 @@ const buildRating = ({ interviewScore, sheetScore }) => {
 const formatTrendDate = (value) => new Date(value).toISOString().slice(0, 10);
 
 const getSavedResume = async (userId) => {
-  const result = await pool.query('SELECT parsed FROM resumes WHERE user_id = $1', [userId]);
-  return result.rows[0]?.parsed || null;
+  const result = await pool.query('SELECT parsed, raw_text FROM resumes WHERE user_id = $1', [userId]);
+  const row = result.rows[0];
+  return row ? { ...(row.parsed || {}), rawText: row.raw_text || '' } : null;
 };
 
-const firstItems = (items, count) => (Array.isArray(items) ? items.filter(Boolean).slice(0, count) : []);
+const firstItems = (items, count) => {
+  if (!Array.isArray(items)) return [];
+  const seen = new Set();
+  return items
+    .filter((item) => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter((item) => {
+      const key = item.toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, count);
+};
 
 const buildResumeQuestions = ({ resume, level, count }) => {
   const skills = firstItems(resume?.skills, 8);
@@ -1613,30 +1644,6 @@ const buildResumeQuestions = ({ resume, level, count }) => {
       level,
       questionText: `Your resume mentions this project: "${project}". Explain the problem, your exact contribution, the technology choices, one challenge, and the measurable outcome.`,
       keywords: ['project', 'contribution', 'technology', 'challenge', 'outcome', ...skills.slice(0, 4)]
-    });
-    questions.push({
-      id: `resume-project-design-${Date.now()}-${index}-${Math.random().toString(16).slice(2)}`,
-      subject: 'RESUME',
-      subjectLabel: 'Resume-Based',
-      level,
-      questionText: `Project follow-up for "${project}": draw or describe the architecture and data flow. Why did you choose this design instead of the main alternative?`,
-      keywords: ['project', 'architecture', 'data flow', 'design', 'tradeoff', ...skills.slice(0, 4)]
-    });
-    questions.push({
-      id: `resume-project-debug-${Date.now()}-${index}-${Math.random().toString(16).slice(2)}`,
-      subject: 'RESUME',
-      subjectLabel: 'Resume-Based',
-      level,
-      questionText: `Project follow-up for "${project}": describe the hardest bug, failure, or performance bottleneck you encountered. How did you diagnose it, fix it, and verify the result?`,
-      keywords: ['project', 'debugging', 'performance', 'testing', 'root cause', 'verification']
-    });
-    questions.push({
-      id: `resume-project-scale-${Date.now()}-${index}-${Math.random().toString(16).slice(2)}`,
-      subject: 'RESUME',
-      subjectLabel: 'Resume-Based',
-      level,
-      questionText: `Project follow-up for "${project}": if usage increased tenfold tomorrow, what would break first and what concrete changes would you make for reliability, security, and scale?`,
-      keywords: ['project', 'scale', 'reliability', 'security', 'monitoring', 'tradeoff']
     });
   });
 
@@ -1663,18 +1670,19 @@ const buildResumeQuestions = ({ resume, level, count }) => {
   });
 
   if (!questions.length) {
+    const resumeExcerpt = String(resume?.rawText || '').trim().replace(/\s+/g, ' ').slice(0, 240);
     questions.push({
       id: `resume-general-${Date.now()}-${Math.random().toString(16).slice(2)}`,
       subject: 'RESUME',
       subjectLabel: 'Resume-Based',
       level,
-      questionText: 'Summarize your resume, then explain the strongest project or experience you want an interviewer to remember.',
+      questionText: resumeExcerpt
+        ? `Your resume includes: "${resumeExcerpt}". Walk me through the most relevant experience behind this and explain your specific contribution.`
+        : 'Summarize your resume, then explain the strongest project or experience you want an interviewer to remember.',
       keywords: ['resume', 'project', 'experience', 'impact', 'skills']
     });
   }
 
-  // Keep each project's lead question and its follow-ups together. This makes
-  // a resume interview feel like a real discussion rather than unrelated prompts.
   return questions.slice(0, count);
 };
 
@@ -1812,6 +1820,7 @@ router.post('/start', authMiddleware, async (req, res) => {
             JSON.stringify(question.keywords || []),
             JSON.stringify({
               questionType: question.questionType || 'text',
+              isFollowUp: Boolean(question.isFollowUp),
               problemKey: question.problemKey || null,
               title: question.title || '',
               description: question.description || '',
@@ -1850,7 +1859,7 @@ router.post('/start', authMiddleware, async (req, res) => {
       questions: persistedQuestions,
       answers: [],
       followUpsAsked: 0,
-      maxFollowUps: Math.min(orderedQuestions.length, 6),
+      maxFollowUps: 6,
       startedAt: new Date().toISOString()
     };
 
@@ -2003,6 +2012,7 @@ router.post('/:id/answer', authMiddleware, async (req, res) => {
         answer,
         question,
         evaluation,
+        previousQuestions: session.questions.map((item) => item.questionText),
         ragContext,
         adaptiveContext,
         adaptiveLevel
@@ -2402,16 +2412,26 @@ router.post('/analytics', authMiddleware, async (req, res) => {
         sheetProgress: sheetScore,
         rating,
         answeredCount: row ? Number(row.answered_count) : 0,
-        status: rating < 45 ? 'Weak' : rating < 70 ? 'Needs Practice' : 'Strong'
+        status: rating === null ? 'No data' : rating < 45 ? 'Weak' : rating < 70 ? 'Needs Practice' : 'Strong'
       };
-    }).sort((a, b) => a.rating - b.rating);
+    }).sort((a, b) => {
+      if (a.rating === null) return b.rating === null ? 0 : 1;
+      if (b.rating === null) return -1;
+      return a.rating - b.rating;
+    });
 
     const subjectComparisons = subjects
       .map((subject) => ({
         ...subject,
-        gap: Math.round((subject.sheetProgress || 0) - (subject.interviewScore || 0))
+        gap: subject.sheetProgress === null || subject.interviewScore === null
+          ? null
+          : Math.round(subject.sheetProgress - subject.interviewScore)
       }))
-      .sort((a, b) => b.rating - a.rating);
+      .sort((a, b) => {
+        if (a.rating === null) return b.rating === null ? 0 : 1;
+        if (b.rating === null) return -1;
+        return b.rating - a.rating;
+      });
 
     const topics = TOPIC_ANALYTICS.map((topicConfig) => {
       const matchingAnswers = answerResult.rows.filter((row) => {
@@ -2434,9 +2454,13 @@ router.post('/analytics', authMiddleware, async (req, res) => {
         sheetProgress: sheetScore,
         rating,
         answeredCount: matchingAnswers.length,
-        status: rating < 45 ? 'Weak' : rating < 70 ? 'Needs Practice' : 'Strong'
+        status: rating === null ? 'No data' : rating < 45 ? 'Weak' : rating < 70 ? 'Needs Practice' : 'Strong'
       };
-    }).sort((a, b) => a.rating - b.rating);
+    }).sort((a, b) => {
+      if (a.rating === null) return b.rating === null ? 0 : 1;
+      if (b.rating === null) return -1;
+      return a.rating - b.rating;
+    });
 
     const firstScore = scoreTrend[0]?.score ?? null;
     const latestScore = scoreTrend[scoreTrend.length - 1]?.score ?? null;
@@ -2463,8 +2487,8 @@ router.post('/analytics', authMiddleware, async (req, res) => {
         : `${latestScore >= firstScore ? 'Improved' : 'Changed'} ${Math.abs(latestScore - firstScore)} points from first to latest saved interview.`
     };
 
-    const strongTopics = topics.filter((topic) => topic.rating >= 70).sort((a, b) => b.rating - a.rating).slice(0, 3);
-    const weakTopics = topics.filter((topic) => topic.rating < 70).slice(0, 4);
+    const strongTopics = topics.filter((topic) => topic.rating !== null && topic.rating >= 70).sort((a, b) => b.rating - a.rating).slice(0, 3);
+    const weakTopics = topics.filter((topic) => topic.rating !== null && topic.rating < 70).slice(0, 4);
     const recommendation = weakTopics.length > 0
       ? `Prioritize ${weakTopics[0].topic} next.`
       : 'Complete one interview and mark sheet progress to unlock better recommendations.';
@@ -2479,7 +2503,7 @@ router.post('/analytics', authMiddleware, async (req, res) => {
     res.json({
       subjects,
       subjectComparisons,
-      weakAreas: topics,
+      weakAreas: weakTopics,
       weakTopics,
       strongTopics,
       scoreTrend,
