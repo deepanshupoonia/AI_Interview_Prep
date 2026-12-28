@@ -114,7 +114,25 @@ const InterviewHistory = () => {
                                 {question.improvements.map((item) => <li key={item}>{item}</li>)}
                               </ul>
                             </div>
+                            {question.missingPoints?.length > 0 && (
+                              <div>
+                                <h4>Missing points</h4>
+                                <ul>{question.missingPoints.map((item) => <li key={item}>{item}</li>)}</ul>
+                              </div>
+                            )}
+                            {question.incorrectStatements?.length > 0 && (
+                              <div>
+                                <h4>Incorrect statements</h4>
+                                <ul>{question.incorrectStatements.map((item) => <li key={item}>{item}</li>)}</ul>
+                              </div>
+                            )}
                           </div>
+                          {question.idealAnswer && (
+                            <details className="ideal-answer">
+                              <summary>Review ideal answer</summary>
+                              <p>{question.idealAnswer}</p>
+                            </details>
+                          )}
                         </>
                       ) : (
                         <p className="empty-state inline-empty">No answer submitted for this question.</p>

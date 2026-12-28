@@ -27,6 +27,26 @@ AI Interview Prep is a full-stack interview practice workspace. Students can pre
 2. After the session is complete, analytics combines those scores with preparation-sheet progress, including DSA progress.
 3. Topic and subject ratings identify weak areas and generate an ordered study path with a reason, next action, score signals, and frontend route.
 4. The latest path is persisted per student in PostgreSQL and shown on the dashboard. The full breakdown remains available at `/analytics`.
+
+## Study Material Ingestion
+
+Study material files remain stored in private Supabase Storage. The backend can extract PDF, DOCX, TXT, and Markdown text and split it into configurable chunks using LangChain's `RecursiveCharacterTextSplitter`.
+
+The ingestion status is stored on `study_materials` and exposed by material APIs:
+
+- `pending`: not yet processed
+- `processing`: extraction or chunking is active
+- `completed`: text was extracted and chunks were generated
+- `failed`: extraction or chunking failed
+- `deleted`: the study material was deleted
+
+PDF extraction preserves page numbers. DOCX and text files do not provide page numbers. Ingestion details include extracted character count and chunk count.
+
+An administrator can re-run ingestion with:
+
+```bash
+POST /api/admin/materials/:id/ingest
+```
 ## Running Locally
 
 Install frontend dependencies and start Vite:
@@ -43,16 +63,56 @@ npm install
 npm start
 ```
 
-Required backend configuration includes `DATABASE_URL` and `JWT_SECRET`. Set `OPENAI_API_KEY` to enable AI generation and evaluation; local question and evaluation fallbacks remain available without it. Frontend API configuration uses `VITE_API_BASE_URL` when set.
+Required backend configuration includes `DATABASE_URL` and `JWT_SECRET`. Set `OPENAI_API_KEY` to enable LangChain/OpenAI generation and evaluation; local question and evaluation fallbacks remain available without it.
 
-RabbitMQ is optional for local startup and is enabled when the backend has these variables:
+The backend supports these LLM settings:
 
 ```env
-RABBITMQ_URL=amqps://username:password@host/vhost
-RABBITMQ_QUEUE=interview-jobs
+OPENAI_API_KEY=
+OPENAI_API_BASE_URL=https://api.openai.com/v1
+LLM_MODEL=gpt-4.1-mini
+LLM_TIMEOUT_MS=30000
+EMBEDDING_MODEL=text-embedding-3-small
+VECTOR_DIMENSIONS=1536
+TOP_K=5
+RAG_SIMILARITY_THRESHOLD=0.75
+CHUNK_SIZE=1000
+CHUNK_OVERLAP=200
 ```
 
-The backend connects to RabbitMQ during startup and declares the durable queue automatically. For Render, add `RABBITMQ_URL` and `RABBITMQ_QUEUE` under the backend service's environment variables. If the configured broker cannot be reached, the backend exits during startup with the connection error instead of starting without a working queue.
+For a custom OpenAI-compatible provider, set `OPENAI_API_BASE_URL` to the provider's API base URL. Frontend API configuration uses `VITE_API_BASE_URL` when set.
+
+## Phase 4 Embedding Status
+
+When `OPENAI_API_KEY` is configured, document ingestion generates `text-embedding-3-small` embeddings in batches and stores them in Neon `document_chunks` using pgvector with 1536 dimensions. Re-ingesting a material transactionally replaces the material's previous chunks.
+
+Set `EMBEDDING_MODEL` and `VECTOR_DIMENSIONS` only together. The selected model dimensions must match the pgvector column and the environment configuration.
+
+## Phase 5 RAG Retrieval
+
+Interview question generation and answer evaluation construct retrieval queries against Neon pgvector. Retrieval applies the authenticated user, selected subject, and optional document filters. Shared public admin materials are available to users, while private or user-owned chunks remain isolated.
+
+Cosine similarity is used with `TOP_K` and `RAG_SIMILARITY_THRESHOLD` environment settings. Retrieved text is inserted with source filename and page metadata, and uploaded document content is explicitly marked as untrusted reference data.
+
+## Phase 6 Persistent Interview Memory
+
+Active interview state is reconstructed from PostgreSQL after browser refresh or backend restart. The backend exposes `GET /api/interview/:id/state` for resume operations and stores interview summaries on `interview_sessions`.
+
+Answers are unique per question. Retried submissions return the saved result instead of creating duplicate answers. An optional `Idempotency-Key` header is also stored for retry protection.
+
+The frontend stores the active interview ID locally and reloads the database-backed state on startup. Completed or manually ended interviews clear the resume token.
+
+## Phase 7 Structured Interview Outputs
+
+Initial questions, answer evaluations, and follow-up questions use reusable prompt templates and Zod schema validation through LangChain structured output. Invalid or unavailable provider responses fall back to the existing local question and evaluation logic.
+
+Answer evaluations include score, correctness, strengths, missing points, incorrect statements, suggestions, ideal answer, follow-up recommendation, and feedback.
+
+## Phase 8 Adaptive Interviews
+
+The dashboard provides Normal and Adaptive interview modes. Adaptive interviews raise or lower the follow-up level based on answer scores while considering persisted history, summaries, already covered topics, and RAG context.
+
+The `POST /api/interview/:id/hint` endpoint provides a concise hint without revealing the complete answer. Hints are stored as question metadata and returned after browser refresh.
 
 To seed the first admin account, set `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and optional `ADMIN_NAME` before starting the backend. Admin APIs are available under `/api/admin` and the UI is available at `/admin`.
 

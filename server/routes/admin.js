@@ -4,6 +4,7 @@ const path = require('path');
 const pool = require('../db');
 const authMiddleware = require('../middleware/authMiddleware');
 const { getSupabaseClient, getStorageBucket } = require('../config/supabase');
+const { ingestStudyMaterial } = require('../services/documentIngestionService');
 
 const router = express.Router();
 
@@ -638,7 +639,18 @@ router.post('/materials', async (req, res) => {
     );
 
     await client.query('COMMIT');
-    res.status(201).json({ material: materialResult.rows[0], job: jobResult.rows[0] });
+    const material = materialResult.rows[0];
+
+    let ingestion = null;
+    if (storageKey) {
+      try {
+        ingestion = await ingestStudyMaterial(material.id);
+      } catch (ingestionError) {
+        console.error(`Material ingestion failed for ${material.id}: ${ingestionError.message}`);
+      }
+    }
+
+    res.status(201).json({ material: material, job: jobResult.rows[0], ingestion });
   } catch (error) {
     await client.query('ROLLBACK');
     console.error(error.message);
@@ -741,7 +753,10 @@ router.delete('/materials/:id', async (req, res) => {
     const result = await pool.query(
       `
         UPDATE study_materials
-        SET status = 'deleted', updated_at = NOW()
+        SET status = 'deleted',
+            ingestion_status = 'deleted',
+            ingestion_error = NULL,
+            updated_at = NOW()
         WHERE id = $1
         RETURNING *
       `,
@@ -752,10 +767,29 @@ router.delete('/materials/:id', async (req, res) => {
       return res.status(404).json({ message: 'Material not found.' });
     }
 
+    if (result.rows[0].storage_key) {
+      const { error } = await getSupabaseClient()
+        .storage
+        .from(getStorageBucket())
+        .remove([result.rows[0].storage_key]);
+      if (error) console.error(`Unable to remove deleted material storage object: ${error.message}`);
+    }
+
     res.json({ material: result.rows[0] });
   } catch (error) {
     console.error(error.message);
     res.status(500).json({ message: 'Unable to delete material.' });
+  }
+});
+
+router.post('/materials/:id/ingest', async (req, res) => {
+  const materialId = toInteger(req.params.id);
+  try {
+    const ingestion = await ingestStudyMaterial(materialId);
+    res.json({ ingestion });
+  } catch (error) {
+    console.error(`Unable to ingest material ${materialId}: ${error.message}`);
+    res.status(422).json({ message: error.message || 'Unable to ingest the study material.' });
   }
 });
 

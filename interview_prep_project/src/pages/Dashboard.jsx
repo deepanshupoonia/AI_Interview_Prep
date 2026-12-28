@@ -27,12 +27,12 @@ const buildInitialTopicSelections = () => interviewTopicSections.reduce((accumul
 const Dashboard = () => {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [interviewSetupStep, setInterviewSetupStep] = useState(1);
   const [interviewDetailsOpen, setInterviewDetailsOpen] = useState(false);
   const [interviewStarted, setInterviewStarted] = useState(false);
   const [interviewId, setInterviewId] = useState(null);
   const [interviewLevel, setInterviewLevel] = useState('Intermediate');
   const [interviewType, setInterviewType] = useState('Core Subjects');
+  const [interviewMode, setInterviewMode] = useState('Normal');
   const [resumeQuestionCount, setResumeQuestionCount] = useState(3);
   const [interviewMinutes, setInterviewMinutes] = useState(30);
   const [remainingSeconds, setRemainingSeconds] = useState(30 * 60);
@@ -53,6 +53,8 @@ const Dashboard = () => {
   const [testRunMessage, setTestRunMessage] = useState('');
   const [isRunningTests, setIsRunningTests] = useState(false);
   const [evaluation, setEvaluation] = useState(null);
+  const [hint, setHint] = useState('');
+  const [isRequestingHint, setIsRequestingHint] = useState(false);
   const [interviewSummary, setInterviewSummary] = useState(null);
   const [interviewError, setInterviewError] = useState('');
   const [isStartingInterview, setIsStartingInterview] = useState(false);
@@ -137,6 +139,39 @@ const Dashboard = () => {
   }, []);
 
   useEffect(() => {
+    const savedInterviewId = localStorage.getItem('activeInterviewId');
+    if (!savedInterviewId) return;
+
+    const resumeInterview = async () => {
+      try {
+        const res = await fetch(apiUrl(`/api/interview/${savedInterviewId}/state`), {
+          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+        });
+        const data = await readApiResponse(res);
+        if (!res.ok) {
+          localStorage.removeItem('activeInterviewId');
+          return;
+        }
+        setInterviewId(data.interviewId);
+        setInterviewStarted(!data.completed);
+        setCurrentQuestion(data.question);
+        setInterviewEndsAt(null);
+        setRemainingSeconds(30 * 60);
+        setHint(data.question?.hint || '');
+        setIsRequestingHint(false);
+        setAnswer('');
+        setCodeLanguage('python');
+        setCodeAnswer(data.question?.codeTemplates?.python || data.question?.starterCode || '');
+        setEditableTestCases(data.question?.testCases || []);
+      } catch (error) {
+        console.error(error);
+      }
+    };
+
+    resumeInterview();
+  }, []);
+
+  useEffect(() => {
     if (!interviewStarted || !interviewEndsAt) return undefined;
 
     const updateTimer = () => {
@@ -172,17 +207,6 @@ const Dashboard = () => {
       }
     }));
   }, [interviewStarted, remainingSeconds]);
-
-  useEffect(() => {
-    if (!currentQuestion) return;
-
-    setAnswer('');
-    setCodeLanguage('python');
-    setCodeAnswer(currentQuestion.codeTemplates?.python || currentQuestion.starterCode || '');
-    setEditableTestCases(currentQuestion.testCases || []);
-    setTestResults([]);
-    setTestRunMessage('');
-  }, [currentQuestion]);
 
   const runCodeTests = async () => {
     if (!editableTestCases.length) {
@@ -273,6 +297,7 @@ const Dashboard = () => {
     setInterviewError('');
     setInterviewSummary(null);
     setEvaluation(null);
+    setHint('');
     setIsStartingInterview(true);
 
     try {
@@ -284,6 +309,7 @@ const Dashboard = () => {
         },
         body: JSON.stringify({
           interviewType,
+          interviewMode,
           resumeQuestionCount,
           level: interviewLevel,
           counts: questionCounts,
@@ -298,10 +324,17 @@ const Dashboard = () => {
       if (res.ok) {
         const durationSeconds = Math.max(1, Number(interviewMinutes)) * 60;
         setInterviewId(data.interviewId);
+        localStorage.setItem('activeInterviewId', String(data.interviewId));
         setInterviewStarted(true);
         setRemainingSeconds(durationSeconds);
         setInterviewEndsAt(Date.now() + durationSeconds * 1000);
         setCurrentQuestion(data.question);
+        setAnswer('');
+        setHint('');
+        setCodeLanguage('python');
+        setCodeAnswer(data.question?.codeTemplates?.python || data.question?.starterCode || '');
+        setEditableTestCases(data.question?.testCases || []);
+        setTestResults([]);
       } else {
         setInterviewError(data.message || 'Error starting interview');
       }
@@ -310,6 +343,27 @@ const Dashboard = () => {
       setInterviewError('Cannot connect to the interview server.');
     } finally {
       setIsStartingInterview(false);
+    }
+  };
+
+  const requestHint = async () => {
+    if (!interviewId) return;
+    setIsRequestingHint(true);
+    setHint('');
+    try {
+      const res = await fetch(apiUrl(`/api/interview/${interviewId}/hint`), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${localStorage.getItem('token')}`
+        }
+      });
+      const data = await readApiResponse(res);
+      setHint(res.ok ? data.hint : data.message || 'Unable to generate a hint.');
+    } catch {
+      setHint('Unable to generate a hint.');
+    } finally {
+      setIsRequestingHint(false);
     }
   };
 
@@ -341,6 +395,7 @@ const Dashboard = () => {
         averageScore: data.averageScore
       });
       if (data.completed) {
+        localStorage.removeItem('activeInterviewId');
         persistRecommendation().catch((error) => console.error(error));
       }
       setCurrentQuestion(data.nextQuestion || currentQuestion);
@@ -358,9 +413,10 @@ const Dashboard = () => {
     }
   };
 
-  const endInterview = () => {
+  function endInterview() {
+    localStorage.removeItem('activeInterviewId');
+    setIsRequestingHint(false);
     setInterviewStarted(false);
-    setInterviewSetupStep(1);
     setInterviewDetailsOpen(false);
     setInterviewId(null);
     setCurrentQuestion(null);
@@ -384,16 +440,14 @@ const Dashboard = () => {
         formattedTimeLeft: '0:00'
       }
     }));
-  };
+  }
 
   const openInterviewDetails = () => {
-    setInterviewSetupStep(2);
     setInterviewDetailsOpen(true);
   };
 
   const closeInterviewDetails = () => {
     setInterviewDetailsOpen(false);
-    setInterviewSetupStep(1);
   };
 
   if (loading) return <div className="loading-state">Loading your dashboard...</div>;
@@ -402,6 +456,9 @@ const Dashboard = () => {
   const isTimeUp = interviewStarted && remainingSeconds === 0;
   const isCodingQuestion = currentQuestion?.questionType === 'coding';
   const visibleTestsPassed = testResults.length > 0 && testResults.every((result) => result.passed);
+  const interviewProgress = currentQuestion?.total
+    ? Math.min(100, Math.round((Math.max(0, (currentQuestion.number || 1) - 1) / currentQuestion.total) * 100))
+    : 0;
 
   if (interviewStarted) {
     return (
@@ -420,6 +477,9 @@ const Dashboard = () => {
 
         {currentQuestion && (
           <>
+            <div className="interview-progress" aria-label={`${interviewProgress}% complete`}>
+              <span style={{ width: `${interviewProgress}%` }} />
+            </div>
             <div className="interview-question-meta">
               <span>{currentQuestion.subject}</span>
               <span>{currentQuestion.subjectLabel}</span>
@@ -428,6 +488,10 @@ const Dashboard = () => {
             <div className="question-box">
               {currentQuestion.questionText}
             </div>
+            <button className="btn btn-secondary" type="button" onClick={requestHint} disabled={isRequestingHint || isTimeUp}>
+              {isRequestingHint ? 'Generating hint...' : 'Request hint'}
+            </button>
+            {hint && <div className="hint-panel">{hint}</div>}
           </>
         )}
 
@@ -443,20 +507,39 @@ const Dashboard = () => {
             <div>
               <h3>AI Evaluation</h3>
               <p>{evaluation.feedback}</p>
+              {evaluation.correctness && <p className="evaluation-correctness"><strong>Assessment:</strong> {evaluation.correctness}</p>}
               <div className="feedback-grid">
                 <div>
                   <h4>Strengths</h4>
                   <ul>
-                    {evaluation.strengths.map((item) => <li key={item}>{item}</li>)}
+                    {(evaluation.strengths || []).map((item) => <li key={item}>{item}</li>)}
                   </ul>
                 </div>
                 <div>
                   <h4>Improve</h4>
                   <ul>
-                    {evaluation.improvements.map((item) => <li key={item}>{item}</li>)}
+                    {(evaluation.improvements || evaluation.suggestions || []).map((item) => <li key={item}>{item}</li>)}
                   </ul>
                 </div>
+                {evaluation.missing_points?.length > 0 && (
+                  <div>
+                    <h4>Missing points</h4>
+                    <ul>{evaluation.missing_points.map((item) => <li key={item}>{item}</li>)}</ul>
+                  </div>
+                )}
+                {evaluation.incorrect_statements?.length > 0 && (
+                  <div>
+                    <h4>Incorrect statements</h4>
+                    <ul>{evaluation.incorrect_statements.map((item) => <li key={item}>{item}</li>)}</ul>
+                  </div>
+                )}
               </div>
+              {evaluation.ideal_answer && (
+                <details className="ideal-answer">
+                  <summary>Review ideal answer</summary>
+                  <p>{evaluation.ideal_answer}</p>
+                </details>
+              )}
             </div>
           </div>
         )}
@@ -728,6 +811,11 @@ const Dashboard = () => {
                     <option value="Beginner">Beginner</option>
                     <option value="Intermediate">Intermediate</option>
                     <option value="Advanced">Advanced</option>
+                  </select>
+                  <label htmlFor="interview-mode">Interview mode</label>
+                  <select id="interview-mode" value={interviewMode} onChange={(event) => setInterviewMode(event.target.value)}>
+                    <option value="Normal">Normal</option>
+                    <option value="Adaptive">Adaptive</option>
                   </select>
                   <div className="admin-form-actions">
                     <button className="btn" type="button" onClick={openInterviewDetails} disabled={!interviewLevel || !interviewType}>

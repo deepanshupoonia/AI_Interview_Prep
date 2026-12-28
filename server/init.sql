@@ -1,3 +1,5 @@
+CREATE EXTENSION IF NOT EXISTS vector;
+
 CREATE TABLE IF NOT EXISTS users (
     id SERIAL PRIMARY KEY,
     name VARCHAR(100),
@@ -39,6 +41,12 @@ CREATE TABLE IF NOT EXISTS interview_sessions (
 CREATE INDEX IF NOT EXISTS idx_interview_sessions_user_id
 ON interview_sessions(user_id);
 
+ALTER TABLE interview_sessions ADD COLUMN IF NOT EXISTS subject VARCHAR(30);
+ALTER TABLE interview_sessions ADD COLUMN IF NOT EXISTS interview_mode VARCHAR(30) NOT NULL DEFAULT 'Normal';
+ALTER TABLE interview_sessions ADD COLUMN IF NOT EXISTS summary TEXT;
+ALTER TABLE interview_sessions ADD COLUMN IF NOT EXISTS summary_updated_at TIMESTAMP;
+ALTER TABLE interview_sessions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW();
+
 CREATE TABLE IF NOT EXISTS interview_questions (
     id SERIAL PRIMARY KEY,
     session_id INT NOT NULL REFERENCES interview_sessions(id) ON DELETE CASCADE,
@@ -54,6 +62,9 @@ CREATE TABLE IF NOT EXISTS interview_questions (
 CREATE INDEX IF NOT EXISTS idx_interview_questions_session_id
 ON interview_questions(session_id);
 
+ALTER TABLE interview_questions ADD COLUMN IF NOT EXISTS message_type VARCHAR(30) NOT NULL DEFAULT 'question';
+ALTER TABLE interview_questions ADD COLUMN IF NOT EXISTS metadata JSONB NOT NULL DEFAULT '{}'::jsonb;
+
 CREATE TABLE IF NOT EXISTS interview_answers (
     id SERIAL PRIMARY KEY,
     question_id INT NOT NULL REFERENCES interview_questions(id) ON DELETE CASCADE,
@@ -68,6 +79,21 @@ CREATE TABLE IF NOT EXISTS interview_answers (
 
 CREATE INDEX IF NOT EXISTS idx_interview_answers_user_id
 ON interview_answers(user_id);
+
+ALTER TABLE interview_answers ADD COLUMN IF NOT EXISTS missing_points JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE interview_answers ADD COLUMN IF NOT EXISTS correctness VARCHAR(50);
+ALTER TABLE interview_answers ADD COLUMN IF NOT EXISTS incorrect_statements JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE interview_answers ADD COLUMN IF NOT EXISTS suggestions JSONB DEFAULT '[]'::jsonb;
+ALTER TABLE interview_answers ADD COLUMN IF NOT EXISTS ideal_answer TEXT;
+ALTER TABLE interview_answers ADD COLUMN IF NOT EXISTS follow_up_recommended BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE interview_answers ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(128);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_interview_answers_question_id
+ON interview_answers(question_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_interview_answers_idempotency
+ON interview_answers(user_id, idempotency_key)
+WHERE idempotency_key IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS learning_recommendations (
     id SERIAL PRIMARY KEY,
@@ -171,12 +197,44 @@ CREATE TABLE IF NOT EXISTS study_materials (
 
 ALTER TABLE study_materials ADD COLUMN IF NOT EXISTS topic VARCHAR(120) NOT NULL DEFAULT 'General';
 ALTER TABLE study_materials ADD COLUMN IF NOT EXISTS subtopic VARCHAR(120) NOT NULL DEFAULT 'General';
+ALTER TABLE study_materials ADD COLUMN IF NOT EXISTS ingestion_status VARCHAR(20) NOT NULL DEFAULT 'pending';
+ALTER TABLE study_materials ADD COLUMN IF NOT EXISTS ingestion_error TEXT;
+ALTER TABLE study_materials ADD COLUMN IF NOT EXISTS extracted_text_chars INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE study_materials ADD COLUMN IF NOT EXISTS chunk_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE study_materials ADD COLUMN IF NOT EXISTS ingested_at TIMESTAMP;
+ALTER TABLE study_materials ADD COLUMN IF NOT EXISTS user_id INT REFERENCES users(id) ON DELETE SET NULL;
 
 CREATE INDEX IF NOT EXISTS idx_study_materials_subject_id
 ON study_materials(subject_id);
 
 CREATE INDEX IF NOT EXISTS idx_study_materials_job_status
 ON study_materials(job_status);
+
+CREATE TABLE IF NOT EXISTS document_chunks (
+    id BIGSERIAL PRIMARY KEY,
+    user_id INT REFERENCES users(id) ON DELETE CASCADE,
+    document_id INT NOT NULL REFERENCES study_materials(id) ON DELETE CASCADE,
+    subject_id INT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+    subject VARCHAR(30) NOT NULL,
+    chunk_text TEXT NOT NULL,
+    embedding vector(1536),
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    chunk_index INT NOT NULL,
+    created_at TIMESTAMP DEFAULT NOW(),
+    UNIQUE(document_id, chunk_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_document_chunks_user_id
+ON document_chunks(user_id);
+
+CREATE INDEX IF NOT EXISTS idx_document_chunks_document_id
+ON document_chunks(document_id);
+
+CREATE INDEX IF NOT EXISTS idx_document_chunks_subject_id
+ON document_chunks(subject_id);
+
+CREATE INDEX IF NOT EXISTS idx_document_chunks_embedding_cosine
+ON document_chunks USING hnsw (embedding vector_cosine_ops);
 
 CREATE TABLE IF NOT EXISTS question_bank (
     id SERIAL PRIMARY KEY,

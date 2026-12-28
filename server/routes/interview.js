@@ -5,6 +5,20 @@ const path = require('path');
 const { execFile } = require('child_process');
 const pool = require('../db');
 const authMiddleware = require('../middleware/authMiddleware');
+const { invokeText, invokeStructured, isLlmConfigured } = require('../config/llm');
+const { retrieveRelevantChunks, formatRetrievedContext } = require('../services/retrievalService');
+const prompts = require('../prompts/interviewPrompts');
+const schemas = require('../schemas/interviewSchemas');
+const {
+  adaptLevel,
+  buildAdaptiveContext
+} = require('../services/adaptiveInterviewService');
+const {
+  loadConversationHistory,
+  loadSessionSummary,
+  formatConversationHistory,
+  updateSessionSummary
+} = require('../services/conversationMemoryService');
 
 const router = express.Router();
 
@@ -18,7 +32,6 @@ const SUBJECT_LIMITS = {
 
 const LEVELS = ['Beginner', 'Intermediate', 'Advanced'];
 const INTERVIEW_TYPES = ['Core Subjects', 'Resume-Based', 'Mixed'];
-const sessions = new Map();
 
 const QUESTION_BANK = {
   OOP: [
@@ -1056,32 +1069,21 @@ const parseJsonObject = (text) => {
 };
 
 const callOpenAI = async (messages, temperature = 0.4) => {
-  if (!process.env.OPENAI_API_KEY || typeof fetch !== 'function') {
-    return null;
-  }
-
-  const response = await fetch(process.env.OPENAI_API_BASE_URL || 'https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${process.env.OPENAI_API_KEY}`
-    },
-    body: JSON.stringify({
-      model: process.env.OPENAI_MODEL || 'gpt-4o-mini',
-      temperature,
-      messages
-    })
-  });
-
-  if (!response.ok) {
-    throw new Error(`AI provider returned ${response.status}`);
-  }
-
-  const data = await response.json();
-  return data.choices?.[0]?.message?.content || null;
+  if (!isLlmConfigured()) return null;
+  return invokeText(messages, { temperature });
 };
 
-const generateAiQuestions = async ({ level, counts, topicPlan = [] }) => {
+const retrieveInterviewContext = async ({ userId, subject, query }) => {
+  try {
+    const chunks = await retrieveRelevantChunks({ userId, subject, query });
+    return formatRetrievedContext(chunks);
+  } catch (error) {
+    console.error(`RAG retrieval failed: ${error.message}`);
+    return 'No relevant uploaded study material was retrieved.';
+  }
+};
+
+const generateAiQuestions = async ({ level, counts, topicPlan = [], userId, ragContext = '' }) => {
   const topicsBySubject = topicPlanBySubject(topicPlan);
   const requested = Object.entries(counts)
     .filter(([, count]) => count > 0)
@@ -1092,20 +1094,19 @@ const generateAiQuestions = async ({ level, counts, topicPlan = [] }) => {
     })
     .join(', ');
 
-  const content = await callOpenAI([
+  if (!isLlmConfigured()) return null;
+
+  const parsed = await invokeStructured([
     {
       role: 'system',
-      content: 'You create precise interview practice questions. Return only valid JSON. Never substitute a related subject or topic, never repeat a question or concept, and obey the supplied subject, selected topic, and allowed-subtopic list exactly.'
+      content: `${prompts.INITIAL_QUESTION_SYSTEM}\n\nRelevant uploaded study material:\n${ragContext || 'No relevant uploaded study material was retrieved.'}`
     },
     {
       role: 'user',
-      content: `Create unique ${level} interview questions for: ${requested}. Use only OOP, OS, DBMS, and DSA. For a specific selected topic, every question must directly test that topic. For "All", cover every allowed subtopic before using one again; label each question with the exact allowed subtopic it tests. Do not put an instruction such as "focus on X" onto an unrelated question. DSA questions should be JavaScript coding problems. Return exactly one JSON object in this format: {"questions":[{"subject":"OOP","subtopic":"Encapsulation","questionText":"...","keywords":["..."],"questionType":"text"}]}. "subtopic" is required and must be one of the allowed subtopics. Keywords must be short lowercase scoring concepts.`
+      content: `Create unique ${level} interview questions for: ${requested}. Use only OOP, OS, DBMS, and DSA. For a specific selected topic, every question must directly test that topic. For "All", cover every allowed subtopic before using one again. DSA questions should be JavaScript coding problems. "subtopic" must be one of the allowed subtopics.`
     }
-  ]);
+  ], schemas.initialQuestionSchema, { temperature: 0.4 });
 
-  if (!content) return null;
-
-  const parsed = parseJsonObject(content);
   const questions = Array.isArray(parsed?.questions) ? parsed.questions : [];
 
   return questions
@@ -1146,6 +1147,7 @@ const evaluateLocally = ({ answer, question }) => {
 
     return {
       score,
+      correctness: passRatio === 1 ? 'Correct' : 'Partially correct',
       feedback: passRatio === 1
         ? 'Code passed the visible test cases. Review complexity, edge cases, and clarity before treating it as interview-ready.'
         : `Code passed ${passed} of ${total || question.testCases?.length || 0} visible test cases. Fix failing cases before moving on.`,
@@ -1155,7 +1157,14 @@ const evaluateLocally = ({ answer, question }) => {
       ],
       improvements: passRatio === 1
         ? ['Explain time and space complexity in comments or after the code.', 'Consider hidden edge cases beyond the visible tests.']
-        : ['Use the test output to fix incorrect return values or runtime errors.', 'Check edge cases and input shape carefully.']
+        : ['Use the test output to fix incorrect return values or runtime errors.', 'Check edge cases and input shape carefully.'],
+      missing_points: passRatio === 1 ? [] : ['Passing implementation details'],
+      incorrect_statements: [],
+      suggestions: passRatio === 1
+        ? ['Explain complexity and edge cases.']
+        : ['Fix failing test cases.'],
+      ideal_answer: '',
+      follow_up_recommended: passRatio < 1
     };
   }
 
@@ -1192,42 +1201,53 @@ const evaluateLocally = ({ answer, question }) => {
 
   return {
     score,
+    correctness: score >= 8 ? 'Mostly correct' : score >= 5 ? 'Partially correct' : 'Needs improvement',
     feedback: score >= 8
       ? 'Strong answer. It is clear, relevant, and covers the important concepts.'
       : score >= 5
         ? 'Decent answer. It has the right direction, but needs more precision and interview-ready structure.'
         : 'Needs work. The answer should define the concept clearly and include the main technical points.',
     strengths: strengths.length ? strengths : ['You attempted the question and stayed on topic.'],
-    improvements: improvements.length ? improvements : ['Tighten the answer with one concrete example.']
+    improvements: improvements.length ? improvements : ['Tighten the answer with one concrete example.'],
+    missing_points: improvements,
+    incorrect_statements: [],
+    suggestions: improvements,
+    ideal_answer: '',
+    follow_up_recommended: score < 9
   };
 };
 
-const evaluateWithAi = async ({ answer, question }) => {
+const evaluateWithAi = async ({ answer, question, ragContext = '' }) => {
   const evaluationPrompt = question.questionType === 'coding'
     ? `Coding question: ${question.questionText}\nCandidate submission JSON: ${answer}\nEvaluate code correctness, visible test results, complexity, edge cases, and readability from 1 to 10. Return {"score":number,"feedback":"...","strengths":["..."],"improvements":["..."]}.`
     : `Question: ${question.questionText}\nCandidate answer: ${answer}\nEvaluate from 1 to 10. Return {"score":number,"feedback":"...","strengths":["..."],"improvements":["..."]}.`;
 
-  const content = await callOpenAI([
+  if (!isLlmConfigured()) return null;
+
+  const parsed = await invokeStructured([
     {
       role: 'system',
-      content: 'You are a strict but helpful technical interviewer. Return only valid JSON.'
+      content: `${prompts.EVALUATION_SYSTEM}\n\nRelevant uploaded study material:\n${ragContext || 'No relevant uploaded study material was retrieved.'}`
     },
     {
       role: 'user',
-      content: evaluationPrompt
+      content: `${evaluationPrompt}\nProvide all requested evaluation fields.`
     }
-  ], 0.2);
+  ], schemas.evaluationSchema, { temperature: 0.2 });
 
-  if (!content) return null;
-
-  const parsed = parseJsonObject(content);
-  if (!parsed || !Number.isFinite(Number(parsed.score))) return null;
+  if (!parsed) return null;
 
   return {
-    score: Math.max(1, Math.min(10, Math.round(Number(parsed.score)))),
+    score: Math.max(1, Math.min(10, Math.round(parsed.score))),
+    correctness: parsed.correctness,
     feedback: parsed.feedback || 'Answer evaluated.',
     strengths: Array.isArray(parsed.strengths) ? parsed.strengths.slice(0, 3) : [],
-    improvements: Array.isArray(parsed.improvements) ? parsed.improvements.slice(0, 3) : []
+    improvements: Array.isArray(parsed.suggestions) ? parsed.suggestions.slice(0, 3) : [],
+    missing_points: Array.isArray(parsed.missing_points) ? parsed.missing_points : [],
+    incorrect_statements: Array.isArray(parsed.incorrect_statements) ? parsed.incorrect_statements : [],
+    suggestions: Array.isArray(parsed.suggestions) ? parsed.suggestions : [],
+    ideal_answer: parsed.ideal_answer || '',
+    follow_up_recommended: parsed.follow_up_recommended
   };
 };
 
@@ -1276,21 +1296,26 @@ const getFollowUpFocus = ({ answer, question, evaluation }) => {
   };
 };
 
-const generateAiFollowUp = async ({ answer, question, evaluation }) => {
-  const content = await callOpenAI([
+const generateAiFollowUp = async ({
+  answer,
+  question,
+  evaluation,
+  ragContext = '',
+  adaptiveContext = ''
+}) => {
+  if (!isLlmConfigured()) return null;
+
+  const parsed = await invokeStructured([
     {
       role: 'system',
-      content: 'You are a technical interviewer. Return only valid JSON.'
+      content: `${prompts.FOLLOW_UP_SYSTEM}\n\nAdaptive interview context:\n${adaptiveContext}\n\nRelevant uploaded study material:\n${ragContext || 'No relevant uploaded study material was retrieved.'}`
     },
     {
       role: 'user',
-      content: `Original question: ${question.questionText}\nCandidate answer: ${answer}\nEvaluation: ${evaluation.feedback}\nStrengths: ${(evaluation.strengths || []).join('; ')}\nImprovements: ${(evaluation.improvements || []).join('; ')}\nCreate one contextual follow-up question that tests depth, edge cases, complexity, or practical application. Return {"questionText":"...","keywords":["..."]}.`
+      content: `Original question: ${question.questionText}\nCandidate answer: ${answer}\nEvaluation: ${evaluation.feedback}\nStrengths: ${(evaluation.strengths || []).join('; ')}\nMissing points: ${(evaluation.missing_points || []).join('; ')}\nCreate one contextual follow-up question.`
     }
-  ], 0.35);
+  ], schemas.followUpSchema, { temperature: 0.35 });
 
-  if (!content) return null;
-
-  const parsed = parseJsonObject(content);
   if (!parsed?.questionText) return null;
 
   return {
@@ -1299,11 +1324,24 @@ const generateAiFollowUp = async ({ answer, question, evaluation }) => {
   };
 };
 
-const buildFollowUpQuestion = async ({ answer, question, evaluation }) => {
+const buildFollowUpQuestion = async ({
+  answer,
+  question,
+  evaluation,
+  ragContext = '',
+  adaptiveContext = '',
+  adaptiveLevel = question.level
+}) => {
   let followUp = null;
 
   try {
-    followUp = await generateAiFollowUp({ answer, question, evaluation });
+    followUp = await generateAiFollowUp({
+      answer,
+      question,
+      evaluation,
+      ragContext,
+      adaptiveContext
+    });
   } catch (err) {
     console.error(`AI follow-up generation failed: ${err.message}`);
   }
@@ -1316,7 +1354,7 @@ const buildFollowUpQuestion = async ({ answer, question, evaluation }) => {
     id: `followup-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     subject: question.subject,
     subjectLabel: question.subjectLabel,
-    level: question.level,
+    level: adaptiveLevel,
     questionText: followUp.prompt,
     keywords: followUp.keywords,
     isFollowUp: true,
@@ -1343,10 +1381,76 @@ const getCurrentQuestion = (session) => {
     codeTemplates: question.codeTemplates || {},
     starterCode: question.starterCode || '',
     testCases: question.testCases || [],
+    hint: question.hint || '',
     isFollowUp: Boolean(question.isFollowUp),
     parentQuestionId: question.parentQuestionId || null,
     number: session.currentIndex + 1,
     total: session.questions.length
+  };
+};
+
+const loadPersistedInterviewState = async (sessionId, userId) => {
+  const sessionResult = await pool.query(
+    `SELECT s.*, i.type AS interview_type
+     FROM interview_sessions s
+     LEFT JOIN interviews i ON i.id = s.interview_id
+     WHERE s.id = $1 AND s.user_id = $2`,
+    [sessionId, userId]
+  );
+  const sessionRow = sessionResult.rows[0];
+  if (!sessionRow) return null;
+
+  const questionResult = await pool.query(
+    `SELECT q.*, a.id AS answer_id
+     FROM interview_questions q
+     LEFT JOIN interview_answers a ON a.question_id = q.id
+     WHERE q.session_id = $1
+     ORDER BY q.position ASC, q.id ASC`,
+    [sessionId]
+  );
+
+  const questions = questionResult.rows.map((row) => {
+    const metadata = row.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+    return {
+    id: `db-${row.id}`,
+    dbQuestionId: row.id,
+    subject: row.subject,
+    subjectLabel: row.subject_label,
+    level: row.level,
+    questionText: row.question_text,
+    keywords: Array.isArray(row.keywords) ? row.keywords : [],
+    position: row.position,
+    questionType: metadata.questionType || 'text',
+    problemKey: metadata.problemKey || null,
+    title: metadata.title || '',
+    description: metadata.description || '',
+    constraints: Array.isArray(metadata.constraints) ? metadata.constraints : [],
+    codeTemplates: metadata.codeTemplates || {},
+    starterCode: metadata.starterCode || '',
+    testCases: Array.isArray(metadata.testCases) ? metadata.testCases : [],
+    hint: metadata.hint || '',
+    isFollowUp: row.position > 1 && row.question_text.startsWith('I want')
+    };
+  });
+
+  const currentIndex = questions.findIndex((question) => (
+    !questionResult.rows.find((row) => row.id === question.dbQuestionId)?.answer_id
+  ));
+
+  return {
+    id: sessionRow.id,
+    interviewId: sessionRow.interview_id,
+    userId: sessionRow.user_id,
+    level: sessionRow.level,
+    interviewType: sessionRow.type,
+    status: sessionRow.status,
+    summary: sessionRow.summary || '',
+    interviewMode: sessionRow.interview_mode || 'Normal',
+    currentIndex: currentIndex === -1 ? questions.length : currentIndex,
+    questions,
+    answers: [],
+    followUpsAsked: 0,
+    maxFollowUps: Math.min(questions.length, 6)
   };
 };
 
@@ -1628,7 +1732,24 @@ router.post('/start', authMiddleware, async (req, res) => {
 
     if (coreQuestionCount > 0 && interviewType !== 'Resume-Based') {
       try {
-        questions = await generateAiQuestions({ level, counts: coreCounts, topicPlan });
+        const selectedSubjects = Object.entries(coreCounts)
+          .filter(([, count]) => count > 0)
+          .map(([subject]) => subject)
+          .join(' ');
+        const ragContext = await retrieveInterviewContext({
+          userId: req.user.id,
+          subject: Object.entries(coreCounts)
+            .filter(([, count]) => count > 0)
+            .map(([subject]) => subject),
+          query: `${level} ${selectedSubjects} interview technical concepts ${topicPlan.map((entry) => entry.topic).filter(Boolean).join(' ')}`
+        });
+        questions = await generateAiQuestions({
+          level,
+          counts: coreCounts,
+          topicPlan,
+          userId: req.user.id,
+          ragContext
+        });
       } catch (err) {
         console.error(`AI question generation failed: ${err.message}`);
       }
@@ -1666,18 +1787,20 @@ router.post('/start', authMiddleware, async (req, res) => {
       interviewId = interviewResult.rows[0].id;
 
       const sessionResult = await client.query(
-        `INSERT INTO interview_sessions (user_id, interview_id, type, level, total_questions)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO interview_sessions (user_id, interview_id, type, level, total_questions, subject, interview_mode)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
          RETURNING id`,
-        [req.user.id, interviewId, interviewType, level, orderedQuestions.length]
+        [req.user.id, interviewId, interviewType, level, orderedQuestions.length,
+          orderedQuestions.map((question) => question.subject).find(Boolean) || null,
+          req.body.interviewMode || 'Normal']
       );
       sessionId = sessionResult.rows[0].id;
 
       persistedQuestions = await Promise.all(orderedQuestions.map(async (question, index) => {
         const questionResult = await client.query(
           `INSERT INTO interview_questions
-            (session_id, subject, subject_label, question_text, level, position, keywords)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
+            (session_id, subject, subject_label, question_text, level, position, keywords, metadata)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
            RETURNING id`,
           [
             sessionId,
@@ -1686,7 +1809,17 @@ router.post('/start', authMiddleware, async (req, res) => {
             question.questionText,
             question.level,
             index + 1,
-            JSON.stringify(question.keywords || [])
+            JSON.stringify(question.keywords || []),
+            JSON.stringify({
+              questionType: question.questionType || 'text',
+              problemKey: question.problemKey || null,
+              title: question.title || '',
+              description: question.description || '',
+              constraints: question.constraints || [],
+              codeTemplates: question.codeTemplates || {},
+              starterCode: question.starterCode || '',
+              testCases: question.testCases || []
+            })
           ]
         );
 
@@ -1721,8 +1854,6 @@ router.post('/start', authMiddleware, async (req, res) => {
       startedAt: new Date().toISOString()
     };
 
-    sessions.set(String(session.id), session);
-
     res.status(201).json({
       interviewId: session.id,
       level,
@@ -1738,7 +1869,7 @@ router.post('/start', authMiddleware, async (req, res) => {
 });
 
 router.post('/:id/run-code', authMiddleware, async (req, res) => {
-  const session = sessions.get(String(req.params.id));
+  const session = await loadPersistedInterviewState(req.params.id, req.user.id);
   const language = String(req.body.language || '').toLowerCase();
   const code = String(req.body.code || '');
   const testCases = Array.isArray(req.body.testCases) && req.body.testCases.length
@@ -1792,7 +1923,7 @@ router.post('/:id/run-code', authMiddleware, async (req, res) => {
 });
 
 router.post('/:id/answer', authMiddleware, async (req, res) => {
-  const session = sessions.get(String(req.params.id));
+  const session = await loadPersistedInterviewState(req.params.id, req.user.id);
   const answer = String(req.body.answer || '').trim();
 
   if (!session || session.userId !== req.user.id) {
@@ -1810,10 +1941,40 @@ router.post('/:id/answer', authMiddleware, async (req, res) => {
   }
 
   try {
+    const existingAnswer = await pool.query(
+      'SELECT * FROM interview_answers WHERE question_id = $1 AND user_id = $2',
+      [question.dbQuestionId, req.user.id]
+    );
+    if (existingAnswer.rows[0]) {
+      const nextSession = await loadPersistedInterviewState(req.params.id, req.user.id);
+      return res.json({
+        evaluation: {
+          score: Number(existingAnswer.rows[0].score),
+          correctness: existingAnswer.rows[0].correctness || 'Evaluated',
+          feedback: existingAnswer.rows[0].feedback,
+          strengths: existingAnswer.rows[0].strengths || [],
+          improvements: existingAnswer.rows[0].improvements || [],
+          missing_points: existingAnswer.rows[0].missing_points || [],
+          incorrect_statements: existingAnswer.rows[0].incorrect_statements || [],
+          suggestions: existingAnswer.rows[0].suggestions || [],
+          ideal_answer: existingAnswer.rows[0].ideal_answer || '',
+          follow_up_recommended: existingAnswer.rows[0].follow_up_recommended || false
+        },
+        completed: nextSession?.currentIndex >= nextSession?.questions.length,
+        nextQuestion: nextSession ? getCurrentQuestion(nextSession) : null,
+        duplicate: true
+      });
+    }
+
     let evaluation = null;
+    const ragContext = await retrieveInterviewContext({
+      userId: req.user.id,
+      subject: question.subject,
+      query: `${question.questionText}\n${answer}`
+    });
 
     try {
-      evaluation = await evaluateWithAi({ answer, question });
+      evaluation = await evaluateWithAi({ answer, question, ragContext });
     } catch (err) {
       console.error(`AI answer evaluation failed: ${err.message}`);
     }
@@ -1826,7 +1987,26 @@ router.post('/:id/answer', authMiddleware, async (req, res) => {
     let followUpQuestion = null;
 
     if (shouldAskFollowUp) {
-      followUpQuestion = await buildFollowUpQuestion({ answer, question, evaluation });
+      const history = await loadConversationHistory(session.id, req.user.id, 20);
+      const summary = await loadSessionSummary(session.id, req.user.id);
+      const adaptiveLevel = session.interviewMode === 'Adaptive'
+        ? adaptLevel(question.level || session.level, evaluation.score)
+        : question.level || session.level;
+      const adaptiveContext = buildAdaptiveContext({
+        baseLevel: question.level || session.level,
+        score: evaluation.score,
+        history,
+        summary,
+        currentSubject: question.subject
+      });
+      followUpQuestion = await buildFollowUpQuestion({
+        answer,
+        question,
+        evaluation,
+        ragContext,
+        adaptiveContext,
+        adaptiveLevel
+      });
     }
 
     const client = await pool.connect();
@@ -1836,8 +2016,10 @@ router.post('/:id/answer', authMiddleware, async (req, res) => {
 
       await client.query(
         `INSERT INTO interview_answers
-          (question_id, user_id, answer_text, score, feedback, strengths, improvements)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          (question_id, user_id, answer_text, score, feedback, strengths, improvements,
+           missing_points, incorrect_statements, suggestions, ideal_answer, follow_up_recommended, idempotency_key, correctness)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+         ON CONFLICT (question_id) DO NOTHING`,
         [
           question.dbQuestionId,
           req.user.id,
@@ -1845,7 +2027,14 @@ router.post('/:id/answer', authMiddleware, async (req, res) => {
           evaluation.score,
           evaluation.feedback,
           JSON.stringify(evaluation.strengths || []),
-          JSON.stringify(evaluation.improvements || [])
+          JSON.stringify(evaluation.improvements || []),
+          JSON.stringify(evaluation.missing_points || []),
+          JSON.stringify(evaluation.incorrect_statements || []),
+          JSON.stringify(evaluation.suggestions || []),
+          evaluation.ideal_answer || '',
+          evaluation.follow_up_recommended || false,
+          req.get('Idempotency-Key') || null,
+          evaluation.correctness || ''
         ]
       );
 
@@ -1859,8 +2048,8 @@ router.post('/:id/answer', authMiddleware, async (req, res) => {
 
         const followUpResult = await client.query(
           `INSERT INTO interview_questions
-            (session_id, subject, subject_label, question_text, level, position, keywords)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
+            (session_id, subject, subject_label, question_text, level, position, keywords, metadata)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
            RETURNING id`,
           [
             session.id,
@@ -1869,7 +2058,8 @@ router.post('/:id/answer', authMiddleware, async (req, res) => {
             followUpQuestion.questionText,
             followUpQuestion.level,
             question.position + 1,
-            JSON.stringify(followUpQuestion.keywords || [])
+            JSON.stringify(followUpQuestion.keywords || []),
+            JSON.stringify({ questionType: 'text', isFollowUp: true })
           ]
         );
 
@@ -1914,7 +2104,24 @@ router.post('/:id/answer', authMiddleware, async (req, res) => {
     session.currentIndex += 1;
 
     const completed = session.currentIndex >= session.questions.length;
-    const averageScore = Number((session.answers.reduce((total, item) => total + item.evaluation.score, 0) / session.answers.length).toFixed(1));
+    const history = await loadConversationHistory(session.id, req.user.id, 100);
+    const scoredAnswers = history.filter((row) => Number.isFinite(Number(row.score)));
+    const averageScore = scoredAnswers.length
+      ? Number((scoredAnswers.reduce((total, row) => total + Number(row.score), 0) / scoredAnswers.length).toFixed(1))
+      : 0;
+    if (history.length > 0 && history.length % 8 === 0) {
+      const existingSummary = await loadSessionSummary(session.id, req.user.id);
+      const summaryPrompt = [
+        { role: 'system', content: 'Summarize interview progress for later questions. Preserve strengths, weaknesses, technical concepts, and already covered topics. Keep it under 180 words.' },
+        { role: 'user', content: `Existing summary:\n${existingSummary || 'None'}\n\nConversation:\n${formatConversationHistory(history)}` }
+      ];
+      try {
+        const summary = await callOpenAI(summaryPrompt, 0.2);
+        if (summary) await updateSessionSummary(session.id, req.user.id, summary);
+      } catch (error) {
+        console.error(`Conversation summary generation failed: ${error.message}`);
+      }
+    }
 
     if (completed) {
       await pool.query(
@@ -1927,7 +2134,6 @@ router.post('/:id/answer', authMiddleware, async (req, res) => {
          WHERE id = $3 AND user_id = $4`,
         [averageScore, 'completed', session.id, req.user.id]
       );
-      sessions.delete(String(session.id));
     }
 
     res.json({
@@ -1939,6 +2145,90 @@ router.post('/:id/answer', authMiddleware, async (req, res) => {
   } catch (err) {
     console.error(err.message);
     res.status(500).json({ message: 'Unable to evaluate the answer right now.' });
+  }
+});
+
+router.post('/:id/hint', authMiddleware, async (req, res) => {
+  try {
+    const session = await loadPersistedInterviewState(req.params.id, req.user.id);
+    if (!session) return res.status(404).json({ message: 'Interview session not found.' });
+
+    const question = session.questions[session.currentIndex];
+    if (!question) return res.status(400).json({ message: 'This interview is already complete.' });
+
+    const ragContext = await retrieveInterviewContext({
+      userId: req.user.id,
+      subject: question.subject,
+      query: `Hint for ${question.questionText}`
+    });
+
+    let hint = '';
+    if (isLlmConfigured()) {
+      const parsed = await invokeStructured([
+        {
+          role: 'system',
+          content: `${prompts.HINT_SYSTEM}\n\nRelevant uploaded study material:\n${ragContext}`
+        },
+        {
+          role: 'user',
+          content: `Question: ${question.questionText}\nGive one short hint. Do not reveal the complete answer or ideal explanation.`
+        }
+      ], schemas.hintSchema, { temperature: 0.3 });
+      hint = parsed?.hint || '';
+    }
+
+    if (!hint) {
+      const topic = question.keywords?.[0];
+      hint = topic
+        ? `Think about the core concept "${topic}" and explain how it applies to this question.`
+        : 'Break the question into a definition, mechanism, example, and tradeoff.';
+    }
+
+    await pool.query(
+      `UPDATE interview_questions
+       SET metadata = COALESCE(metadata, '{}'::jsonb) || $1::jsonb
+       WHERE id = $2 AND session_id = $3`,
+      [JSON.stringify({ hint }), question.dbQuestionId, session.id]
+    );
+
+    return res.json({ hint });
+  } catch (error) {
+    console.error(`Unable to generate hint: ${error.message}`);
+    return res.status(500).json({ message: 'Unable to generate a hint right now.' });
+  }
+});
+
+router.get('/:id/state', authMiddleware, async (req, res) => {
+  try {
+    const session = await loadPersistedInterviewState(req.params.id, req.user.id);
+    if (!session) {
+      return res.status(404).json({ message: 'Interview session not found.' });
+    }
+    const history = await loadConversationHistory(session.id, req.user.id, 100);
+    const summary = await loadSessionSummary(session.id, req.user.id);
+    return res.json({
+      interviewId: session.id,
+      status: session.status,
+      level: session.level,
+      interviewType: session.interviewType,
+      summary,
+      question: getCurrentQuestion(session),
+      history: history.map((row) => ({
+        position: row.position,
+        question: row.question_text,
+        answer: row.answer_text,
+        score: row.score,
+        feedback: row.feedback,
+        missingPoints: row.missing_points || [],
+        incorrectStatements: row.incorrect_statements || [],
+        suggestions: row.suggestions || [],
+        idealAnswer: row.ideal_answer || ''
+      })),
+      completed: session.status === 'completed'
+    });
+  } catch (error) {
+    console.error(`Unable to load interview state: ${error.message}`);
+    return res.status(500).json({ message: 'Unable to load the interview session.' });
   }
 });
 
@@ -1981,6 +2271,10 @@ router.get('/history', authMiddleware, async (req, res) => {
         a.feedback,
         a.strengths,
         a.improvements,
+        a.missing_points,
+        a.incorrect_statements,
+        a.suggestions,
+        a.ideal_answer,
         a.answered_at
        FROM interview_questions q
        LEFT JOIN interview_answers a
@@ -2005,6 +2299,10 @@ router.get('/history', authMiddleware, async (req, res) => {
         feedback: row.feedback,
         strengths: parseJsonArray(row.strengths),
         improvements: parseJsonArray(row.improvements),
+        missingPoints: parseJsonArray(row.missing_points),
+        incorrectStatements: parseJsonArray(row.incorrect_statements),
+        suggestions: parseJsonArray(row.suggestions),
+        idealAnswer: row.ideal_answer || '',
         answeredAt: row.answered_at
       });
 
