@@ -227,6 +227,16 @@ function App() {
                     <span className="profile-copy"><strong>{profile?.name || 'Student'}</strong><small>Personal account</small></span>
                     <ChevronDown size={15} />
                   </button>
+                  <button
+                    className="product-logout"
+                    type="button"
+                    onClick={() => {
+                      localStorage.removeItem('token');
+                      window.location.href = '/login';
+                    }}
+                  >
+                    <LogOut size={15} /><span>Sign out</span>
+                  </button>
                 </div>
               </aside>
             </>
@@ -287,18 +297,6 @@ function App() {
             )}
 
             <main className="product-content">{routes}</main>
-            {!liveInterview.active && (
-              <button
-                className="product-logout"
-                type="button"
-                onClick={() => {
-                  localStorage.removeItem('token');
-                  window.location.href = '/login';
-                }}
-              >
-                <LogOut size={15} /><span>Sign out</span>
-              </button>
-            )}
           </div>
         </div>
       ) : (
