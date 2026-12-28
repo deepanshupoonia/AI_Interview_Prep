@@ -5,6 +5,8 @@ const { initializeSchema, ensureAdminAccount } = require('./bootstrap');
 
 const app = express();
 
+const trustedProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? 1);
+app.set('trust proxy', Number.isInteger(trustedProxyHops) && trustedProxyHops >= 0 ? trustedProxyHops : 1);
 app.use(cors());
 app.use(express.json({ limit: '10mb' }));
 

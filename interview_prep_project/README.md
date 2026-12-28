@@ -65,6 +65,34 @@ npm start
 
 Required backend configuration includes `DATABASE_URL` and `JWT_SECRET`. Set `OPENAI_API_KEY` to enable LangChain/OpenAI generation and evaluation; local question and evaluation fallbacks remain available without it.
 
+## Email-Verified Signup
+
+New signups request a six-digit email code before an account is created. The code is HMAC-hashed in PostgreSQL, expires after five minutes, permits five verification attempts, and can be resent after a 45-second cooldown. Signup, resend, verification, and login routes also have IP-based rate limits; per-email OTP attempts and resend cooldowns are enforced in PostgreSQL across backend instances.
+
+Configure these variables in `server/.env` for local development and in the backend service's environment settings for deployment:
+
+```env
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=
+SMTP_PASS=
+SMTP_FROM=
+```
+
+Use credentials from an SMTP provider. For Gmail, use an app password rather than your normal account password. `SMTP_FROM` can be the authenticated sender address; when omitted it defaults to `SMTP_USER`. `OTP_HASH_SECRET` is optional and should be a long random secret; when omitted, the existing `JWT_SECRET` is used to HMAC OTPs. Keep these settings only on the backend, never in Vite/Vercel frontend variables.
+
+The backend applies the registration schema on startup through `server/init.sql` (`../server/init.sql` relative to this README). It creates `pending_registrations` and a case-insensitive unique index on user email. Before deploying to a database that may contain case-variant duplicate addresses, check and resolve them first:
+
+```sql
+SELECT LOWER(email), COUNT(*)
+FROM users
+GROUP BY LOWER(email)
+HAVING COUNT(*) > 1;
+```
+
+`TRUST_PROXY_HOPS` defaults to `1` for a backend behind one trusted reverse proxy (such as Render); set it to the actual trusted proxy hop count for your deployment so IP rate limits use the right client address.
+
 The backend supports these LLM settings:
 
 ```env
