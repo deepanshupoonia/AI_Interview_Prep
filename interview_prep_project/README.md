@@ -1,6 +1,6 @@
-# AI Interview Prep
+# Aptivo
 
-AI Interview Prep is a full-stack interview practice workspace. Students can prepare by subject, run timed AI mock interviews, save interview history, track preparation progress, upload a resume, and receive a study path based on interview performance and DSA progress.
+Aptivo is a full-stack interview practice workspace. Students can prepare by subject, run timed AI mock interviews, save interview history, track preparation progress, upload a resume, and receive a study path based on interview performance and DSA progress.
 ## What It Includes
 
 - JWT authentication, registration, profile and account settings.

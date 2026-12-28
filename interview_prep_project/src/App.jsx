@@ -175,7 +175,7 @@ function App() {
               <aside className={mobileNavOpen ? 'product-sidebar is-open' : 'product-sidebar'} aria-label="Primary navigation">
                 <Link className="brand-lockup product-brand" to="/dashboard" onClick={() => setMobileNavOpen(false)}>
                   <span className="brand-mark"><BrainCircuit size={20} strokeWidth={2.2} /></span>
-                  <span>Prep<span className="brand-light">wise</span></span>
+                  <span>Apti<span className="brand-light">vo</span></span>
                 </Link>
 
                 <div className="sidebar-workspace">
@@ -250,7 +250,7 @@ function App() {
                     {mobileNavOpen ? <X size={19} /> : <Menu size={19} />}
                   </button>
                 )}
-                <div><span>PREPWISE</span><strong>{liveInterview.active ? 'Focused practice session' : 'Your workspace'}</strong></div>
+                <div><span>APTIVO</span><strong>{liveInterview.active ? 'Focused practice session' : 'Your workspace'}</strong></div>
               </div>
               {liveInterview.active ? (
                 <div className="topbar-actions">

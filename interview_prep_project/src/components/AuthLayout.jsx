@@ -4,9 +4,9 @@ import { ArrowUpRight, BrainCircuit, Braces, ShieldCheck, Sparkles } from 'lucid
 const AuthLayout = ({ children }) => (
   <div className="auth-screen">
     <aside className="auth-showcase">
-      <Link className="brand-lockup" to="/" aria-label="Interview Prep home">
+      <Link className="brand-lockup" to="/" aria-label="Aptivo home">
         <span className="brand-mark"><BrainCircuit size={20} strokeWidth={2.2} /></span>
-        <span>Prep<span className="brand-light">wise</span></span>
+        <span>Apti<span className="brand-light">vo</span></span>
       </Link>
 
       <div className="auth-showcase-copy">
@@ -26,14 +26,14 @@ const AuthLayout = ({ children }) => (
 
       <div className="auth-showcase-footer">
         <span><ShieldCheck size={15} /> Your progress stays in your account</span>
-        <span>AI Interview Prep</span>
+        <span>Aptivo · Interview practice</span>
       </div>
     </aside>
 
     <main className="auth-main">
-      <Link className="auth-mobile-brand brand-lockup" to="/" aria-label="Interview Prep home">
+      <Link className="auth-mobile-brand brand-lockup" to="/" aria-label="Aptivo home">
         <span className="brand-mark"><BrainCircuit size={20} strokeWidth={2.2} /></span>
-        <span>Prep<span className="brand-light">wise</span></span>
+        <span>Apti<span className="brand-light">vo</span></span>
       </Link>
       <div className="auth-card">{children}</div>
     </main>

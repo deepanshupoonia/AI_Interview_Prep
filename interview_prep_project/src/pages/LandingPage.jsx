@@ -53,9 +53,9 @@ const featureCards = [
 const LandingPage = () => (
   <div className="landing-page">
     <nav className="marketing-nav" aria-label="Main navigation">
-      <Link className="brand-lockup" to="/" aria-label="Prepwise home">
+      <Link className="brand-lockup" to="/" aria-label="Aptivo home">
         <span className="brand-mark"><BrainCircuit size={20} strokeWidth={2.2} /></span>
-        <span>Prep<span className="brand-light">wise</span></span>
+        <span>Apti<span className="brand-light">vo</span></span>
       </Link>
       <div className="marketing-nav-links">
         <a href="#features">Platform</a>
@@ -89,7 +89,7 @@ const LandingPage = () => (
           <div className="workspace-preview">
             <div className="preview-window-top">
               <div className="preview-window-dots"><i /><i /><i /></div>
-              <span>PREPWISE / PRACTICE SPACE</span>
+              <span>APTIVO / PRACTICE SPACE</span>
               <span className="preview-window-status"><span /> LIVE PREVIEW</span>
             </div>
             <div className="preview-app">
@@ -174,11 +174,11 @@ const LandingPage = () => (
     </main>
 
     <footer className="marketing-footer">
-      <Link className="brand-lockup" to="/" aria-label="Prepwise home">
+      <Link className="brand-lockup" to="/" aria-label="Aptivo home">
         <span className="brand-mark"><BrainCircuit size={18} /></span>
-        <span>Prep<span className="brand-light">wise</span></span>
+        <span>Apti<span className="brand-light">vo</span></span>
       </Link>
-      <span>AI Interview Prep · Practice with purpose.</span>
+      <span>Aptivo · Interview practice with purpose.</span>
       <div><Link to="/login">Sign in</Link><Link to="/register">Create account</Link></div>
     </footer>
   </div>

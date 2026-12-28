@@ -39,7 +39,7 @@ const Login = () => {
   return (
     <AuthLayout>
       <p className="eyebrow">WELCOME BACK</p>
-      <h2>Sign in to Prepwise</h2>
+      <h2>Sign in to Aptivo</h2>
       <p className="auth-subtitle">Pick up where you left off and keep your interview practice moving.</p>
       {error && <div className="error-text" role="alert">{error}</div>}
       <form onSubmit={handleLogin}>
@@ -79,7 +79,7 @@ const Login = () => {
         </div>
       </form>
       <div className="auth-footer">
-        New to Prepwise? <Link to="/register">Create an account</Link>
+        New to Aptivo? <Link to="/register">Create an account</Link>
       </div>
     </AuthLayout>
   );
