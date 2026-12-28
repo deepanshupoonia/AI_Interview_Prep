@@ -20,6 +20,7 @@ const {
   formatConversationHistory,
   updateSessionSummary
 } = require('../services/conversationMemoryService');
+const { countCoreQuestions } = require('../services/interviewQuestionPlanningService');
 
 const router = express.Router();
 
@@ -1707,7 +1708,7 @@ router.post('/start', authMiddleware, async (req, res) => {
     return res.status(400).json({ message: 'Choose a valid level and question count.' });
   }
 
-  const coreQuestionCount = ['OOP', 'OS', 'DBMS', 'DSA'].reduce((total, subject) => total + counts[subject], 0);
+  const coreQuestionCount = countCoreQuestions(interviewType, counts);
   const totalQuestions = interviewType === 'Resume-Based'
     ? counts.RESUME
     : coreQuestionCount + counts.RESUME;
