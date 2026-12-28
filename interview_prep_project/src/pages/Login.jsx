@@ -1,13 +1,20 @@
 import { useState } from 'react';
+import { ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import AuthLayout from '../components/AuthLayout';
 import { apiUrl, readApiResponse } from '../api';
 
 const Login = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    setError('');
+    setBusy(true);
     try {
       const res = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
@@ -24,44 +31,57 @@ const Login = () => {
       }
     } catch {
       setError('Cannot connect to server');
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
-    <div className="auth-container">
-      <div className="card">
-        <p className="eyebrow">Interview Prep Workspace</p>
-        <h2>Welcome Back</h2>
-        <p className="auth-subtitle">Sign in to continue practicing with focused interview sessions.</p>
-        {error && <div className="error-text">{error}</div>}
-        <form onSubmit={handleLogin}>
-          <div className="form-group">
-            <label htmlFor="login-email">Email address</label>
-            <input 
+    <AuthLayout>
+      <p className="eyebrow">WELCOME BACK</p>
+      <h2>Sign in to Prepwise</h2>
+      <p className="auth-subtitle">Pick up where you left off and keep your interview practice moving.</p>
+      {error && <div className="error-text" role="alert">{error}</div>}
+      <form onSubmit={handleLogin}>
+        <div className="form-group">
+          <label htmlFor="login-email">Email address</label>
+          <div className="auth-input-wrap">
+            <Mail size={16} aria-hidden="true" />
+            <input
               id="login-email"
-              type="email" 
-              placeholder="Email address" 
-              value={email} 
-              onChange={(e) => setEmail(e.target.value)} 
-              required 
+              type="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              autoComplete="email"
+              required
             />
-            <label htmlFor="login-password">Password</label>
-            <input 
-              id="login-password"
-              type="password" 
-              placeholder="Password" 
-              value={password} 
-              onChange={(e) => setPassword(e.target.value)} 
-              required 
-            />
-            <button type="submit" className="btn">Sign In</button>
           </div>
-        </form>
-        <div className="auth-footer">
-          Don't have an account? <a href="/register">Create one here</a>
+          <label htmlFor="login-password">Password</label>
+          <div className="auth-input-wrap auth-password-field">
+            <LockKeyhole size={16} aria-hidden="true" />
+            <input
+              id="login-password"
+              type={showPassword ? 'text' : 'password'}
+              placeholder="Enter your password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              autoComplete="current-password"
+              required
+            />
+            <button className="password-toggle" type="button" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Hide password' : 'Show password'}>
+              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
+          <button type="submit" className="btn" disabled={busy}>
+            {busy ? <><LoaderCircle size={16} className="button-spinner" /> Signing in...</> : <>Sign in <ArrowRight size={16} /></>}
+          </button>
         </div>
+      </form>
+      <div className="auth-footer">
+        New to Prepwise? <Link to="/register">Create an account</Link>
       </div>
-    </div>
+    </AuthLayout>
   );
 };
 

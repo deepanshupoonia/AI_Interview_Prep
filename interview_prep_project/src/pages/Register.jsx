@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
+import { ArrowLeft, ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole, Mail, MailCheck, UserRound } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import AuthLayout from '../components/AuthLayout';
 import { apiUrl, readApiResponse } from '../api';
 
 const Register = () => {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [otp, setOtp] = useState('');
   const [step, setStep] = useState('register');
   const [resendAvailableAt, setResendAvailableAt] = useState('');
@@ -113,47 +117,54 @@ const Register = () => {
   };
 
   return (
-    <div className="auth-container">
-      <div className="card">
-        <p className="eyebrow">{step === 'register' ? 'Start Practicing' : 'Email verification'}</p>
-        <h2>{step === 'register' ? 'Create Account' : 'Verify your email'}</h2>
-        <p className="auth-subtitle">
-          {step === 'register'
-            ? 'Build your profile and track mock interview progress over time.'
-            : `Enter the 6-digit code sent to ${email}. The code expires in 5 minutes.`}
-        </p>
-        {error && <div className="error-text" role="alert">{error}</div>}
-        {message && <div className="success-text" role="status">{message}</div>}
+    <AuthLayout>
+      <p className="eyebrow">{step === 'register' ? 'CREATE YOUR ACCOUNT' : 'EMAIL VERIFICATION'}</p>
+      <h2>{step === 'register' ? 'Start preparing' : 'Check your inbox'}</h2>
+      <p className="auth-subtitle">
+        {step === 'register'
+          ? 'Create your workspace and make each practice session count.'
+          : `Enter the 6-digit code sent to ${email}. It expires in 5 minutes.`}
+      </p>
+      {error && <div className="error-text" role="alert">{error}</div>}
+      {message && <div className="success-text" role="status">{message}</div>}
 
-        {step === 'register' ? (
-          <form onSubmit={handleRegister}>
-            <div className="form-group">
-              <label htmlFor="register-name">Full name</label>
+      {step === 'register' ? (
+        <form onSubmit={handleRegister}>
+          <div className="form-group">
+            <label htmlFor="register-name">Full name</label>
+            <div className="auth-input-wrap">
+              <UserRound size={16} aria-hidden="true" />
               <input
                 id="register-name"
                 type="text"
-                placeholder="Full Name"
+                placeholder="Your name"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 maxLength={100}
                 autoComplete="name"
                 required
               />
-              <label htmlFor="register-email">Email address</label>
+            </div>
+            <label htmlFor="register-email">Email address</label>
+            <div className="auth-input-wrap">
+              <Mail size={16} aria-hidden="true" />
               <input
                 id="register-email"
                 type="email"
-                placeholder="Email address"
+                placeholder="you@example.com"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
                 maxLength={255}
                 autoComplete="email"
                 required
               />
-              <label htmlFor="register-password">Password</label>
+            </div>
+            <label htmlFor="register-password">Password</label>
+            <div className="auth-input-wrap auth-password-field">
+              <LockKeyhole size={16} aria-hidden="true" />
               <input
                 id="register-password"
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 placeholder="At least 8 characters"
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
@@ -162,63 +173,65 @@ const Register = () => {
                 autoComplete="new-password"
                 required
               />
-              <button type="submit" className="btn" disabled={busy}>
-                {busy ? 'Sending code...' : 'Sign Up'}
+              <button className="password-toggle" type="button" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Hide password' : 'Show password'}>
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
               </button>
             </div>
-          </form>
-        ) : (
-          <form onSubmit={handleVerify}>
-            <div className="form-group">
-              <label htmlFor="register-otp">6-digit verification code</label>
-              <input
-                id="register-otp"
-                className="otp-input"
-                type="text"
-                inputMode="numeric"
-                autoComplete="one-time-code"
-                pattern="[0-9]{6}"
-                maxLength={6}
-                autoFocus
-                value={otp}
-                onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
-                aria-describedby="otp-help"
-                required
-              />
-              <p id="otp-help" className="auth-subtitle">The code can be used once and expires after 5 minutes.</p>
-              <button type="submit" className="btn" disabled={busy || otp.length !== 6}>
-                {busy ? 'Verifying...' : 'Verify and Create Account'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={handleResend}
-                disabled={busy || secondsRemaining > 0}
-              >
-                {busy ? 'Please wait...' : secondsRemaining > 0 ? `Resend code in ${secondsRemaining}s` : 'Resend code'}
-              </button>
-              <button
-                type="button"
-                className="auth-back-button"
-                onClick={() => {
-                  setStep('register');
-                  setOtp('');
-                  setError('');
-                  setMessage('');
-                }}
-                disabled={busy}
-              >
-                Use a different email
-              </button>
-            </div>
-          </form>
-        )}
+            <button type="submit" className="btn" disabled={busy}>
+              {busy ? <><LoaderCircle size={16} className="button-spinner" /> Sending code...</> : <>Create account <ArrowRight size={16} /></>}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <form onSubmit={handleVerify}>
+          <div className="otp-recipient">
+            <span><MailCheck size={16} /></span>
+            <div><small>VERIFICATION EMAIL SENT TO</small><strong>{email}</strong></div>
+          </div>
+          <div className="form-group">
+            <label htmlFor="register-otp">6-digit verification code</label>
+            <input
+              id="register-otp"
+              className="otp-input"
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="[0-9]{6}"
+              maxLength={6}
+              autoFocus
+              value={otp}
+              onChange={(event) => setOtp(event.target.value.replace(/\D/g, '').slice(0, 6))}
+              aria-describedby="otp-help"
+              required
+            />
+            <p id="otp-help" className="auth-subtitle">The code is single-use and expires after 5 minutes.</p>
+            <button type="submit" className="btn" disabled={busy || otp.length !== 6}>
+              {busy ? <><LoaderCircle size={16} className="button-spinner" /> Verifying...</> : <>Verify and create account <ArrowRight size={16} /></>}
+            </button>
+            <button type="button" className="btn btn-secondary" onClick={handleResend} disabled={busy || secondsRemaining > 0}>
+              {busy ? 'Please wait...' : secondsRemaining > 0 ? `Resend code in ${secondsRemaining}s` : 'Resend verification code'}
+            </button>
+            <button
+              type="button"
+              className="auth-back-button"
+              onClick={() => {
+                setStep('register');
+                setOtp('');
+                setError('');
+                setMessage('');
+              }}
+              disabled={busy}
+            >
+              <ArrowLeft size={14} /> Use a different email
+            </button>
+          </div>
+        </form>
+      )}
 
-        <div className="auth-footer">
-          Already have an account? <a href="/login">Login here</a>
-        </div>
+      <div className="auth-footer">
+        Already have an account? <Link to="/login">Sign in</Link>
       </div>
-    </div>
+    </AuthLayout>
   );
 };
 

@@ -36,6 +36,7 @@ const SectionPage = () => {
   const section = getSectionBySlug(slug);
   const [progress, setProgress] = useState(() => getProgress());
   const [activeSubsection, setActiveSubsection] = useState('All');
+  const [activeDifficulty, setActiveDifficulty] = useState('All');
   const [companyItems, setCompanyItems] = useState([]);
   const [remoteSubsections, setRemoteSubsections] = useState([]);
   const [companyStats, setCompanyStats] = useState([]);
@@ -173,6 +174,7 @@ const SectionPage = () => {
   const sectionSubsections = Array.isArray(displaySection.subsections) ? displaySection.subsections : [];
   const visibleItems = sectionItems
     .filter((item) => activeSubsection === 'All' || item.companies?.includes(activeSubsection) || item.subsection === activeSubsection)
+    .filter((item) => section.id !== 'DSA' || activeDifficulty === 'All' || item.difficulty?.toLowerCase() === activeDifficulty.toLowerCase())
     .filter((item) => {
       if (section.id !== 'DSA' || !normalizedSearch) return true;
 
@@ -294,6 +296,19 @@ const SectionPage = () => {
                 </button>
               )}
             </div>
+            <label className="dsa-difficulty-select">
+              <span>Difficulty</span>
+              <select
+                aria-label="Filter DSA questions by difficulty"
+                value={activeDifficulty}
+                onChange={(event) => setActiveDifficulty(event.target.value)}
+              >
+                <option value="All">All difficulties</option>
+                <option value="Easy">Easy</option>
+                <option value="Medium">Medium</option>
+                <option value="Hard">Hard</option>
+              </select>
+            </label>
           </div>
         </section>
       )}
@@ -354,12 +369,13 @@ const SectionPage = () => {
         <div className="question-result-summary">
           Showing {visibleItems.length} {visibleItems.length === 1 ? 'question' : 'questions'}
           {activeSubsection !== 'All' ? ` for ${activeSubsection}` : ' across all companies'}
+          {activeDifficulty !== 'All' ? ` at ${activeDifficulty} difficulty` : ''}
           {normalizedSearch ? ` matching "${searchQuery.trim()}"` : ''}
         </div>
       )}
 
-      {section.id === 'DSA' && normalizedSearch && visibleItems.length === 0 && !questionsLoading && (
-        <div className="empty-state">No questions matched your search.</div>
+      {section.id === 'DSA' && (normalizedSearch || activeDifficulty !== 'All') && visibleItems.length === 0 && !questionsLoading && (
+        <div className="empty-state">No questions match the selected filters.</div>
       )}
 
       <div className="content-list">
@@ -393,16 +409,18 @@ const SectionPage = () => {
                     </label>
                     <div className="content-card-main">
                       <span className="company-pill">{item.subsection}</span>
-                      <h3>{displayPriority ? `${displayPriority}. ${item.title}` : item.title}</h3>
+                      <h3>{item.title}</h3>
                       <div className="content-tags">
                         <span>{item.type}</span>
-                        <span>{item.difficulty}</span>
+                        <span className={`difficulty-${String(item.difficulty).toLowerCase()}`}>{item.difficulty}</span>
+                        {section.id === 'DSA' && displayPriority && <span>Priority #{displayPriority}</span>}
+                        {section.id === 'DSA' && item.frequency !== undefined && item.frequency !== null && <span>Expected frequency {item.frequency}</span>}
                         {item.acceptance && <span>{item.acceptance} acceptance</span>}
                       </div>
                     </div>
                     {(item.url || item.storageKey) && (
                       <button className="content-link" type="button" onClick={() => openMaterial(item)}>
-                        Open Material
+                        {section.id === 'DSA' ? 'Open LeetCode' : 'Open Material'}
                       </button>
                     )}
                   </article>

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { BrainCircuit } from 'lucide-react';
 import { apiUrl, readApiResponse } from '../api';
 import { preparationSections } from '../data/prepSections';
 import { getOverallProgress, getProgress, getProgressBySection, getSectionProgress } from '../progress';
@@ -24,9 +25,19 @@ const buildInitialTopicSelections = () => interviewTopicSections.reduce((accumul
   return accumulator;
 }, {});
 
+const formatSessionDate = (value) => {
+  if (!value) return 'In progress';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return 'Date unavailable';
+  return new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium' }).format(date);
+};
+
 const Dashboard = () => {
   const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [recentSessions, setRecentSessions] = useState([]);
+  const [recentSessionsLoading, setRecentSessionsLoading] = useState(true);
+  const [recentSessionsError, setRecentSessionsError] = useState('');
   const [interviewDetailsOpen, setInterviewDetailsOpen] = useState(false);
   const [interviewStarted, setInterviewStarted] = useState(false);
   const [interviewId, setInterviewId] = useState(null);
@@ -132,6 +143,21 @@ const Dashboard = () => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchProfile();
     refreshRecommendation();
+    const fetchRecentSessions = async () => {
+      try {
+        const res = await fetch(apiUrl('/api/interview/history'), {
+          headers: { Authorization: `Bearer ${localStorage.getItem('token')}` }
+        });
+        const data = await readApiResponse(res);
+        if (!res.ok) throw new Error(data.message || 'Unable to load recent interview sessions.');
+        setRecentSessions(Array.isArray(data.sessions) ? data.sessions.slice(0, 3) : []);
+      } catch (error) {
+        setRecentSessionsError(error.message || 'Unable to load recent interview sessions.');
+      } finally {
+        setRecentSessionsLoading(false);
+      }
+    };
+    fetchRecentSessions();
     const refreshProgress = () => setProgress(getProgress());
 
     window.addEventListener('focus', refreshProgress);
@@ -834,7 +860,7 @@ const Dashboard = () => {
                 <Link className="feature-link-card" to="/analytics">
                   <span className="prep-meta">Practice Focus</span>
                   <h3>Weakness Analytics</h3>
-                  <p>Find weak topics like Graphs, Deadlocks, and Normalization using interview scores plus sheet progress.</p>
+                  <p>Use your interview scores and tracked study progress to identify topics that need attention.</p>
                 </Link>
               </section>
             </div>
@@ -863,6 +889,35 @@ const Dashboard = () => {
                 </div>
               ) : (
                 <p className="empty-state inline-empty">Your next topics will appear here after the first completed mock interview.</p>
+              )}
+            </section>
+
+            <section className="dashboard-recent-sessions">
+              <div className="section-library-header">
+                <div>
+                  <p className="eyebrow">Recent activity</p>
+                  <h2>Pick up where you left off</h2>
+                </div>
+                <Link className="btn btn-secondary" to="/history">View all</Link>
+              </div>
+              {recentSessionsLoading && <div className="loading-state">Loading recent sessions...</div>}
+              {recentSessionsError && <div className="error-text" role="alert">{recentSessionsError}</div>}
+              {!recentSessionsLoading && !recentSessionsError && recentSessions.length === 0 && (
+                <p className="empty-state inline-empty">Your completed mock interviews will appear here.</p>
+              )}
+              {!recentSessionsLoading && !recentSessionsError && recentSessions.length > 0 && (
+                <div className="recent-session-list">
+                  {recentSessions.map((session) => (
+                    <Link className="recent-session-item" to="/history" key={session.id}>
+                      <span className="recent-session-icon"><BrainCircuit size={17} /></span>
+                      <span className="recent-session-copy">
+                        <strong>{session.level} {session.type}</strong>
+                        <small>{formatSessionDate(session.startedAt)} · {session.questions?.length || 0} questions</small>
+                      </span>
+                      <span className="recent-session-score">{session.averageScore ?? '—'}<small>/ 10</small></span>
+                    </Link>
+                  ))}
+                </div>
               )}
             </section>
 
