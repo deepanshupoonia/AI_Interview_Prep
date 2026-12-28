@@ -14,6 +14,7 @@ const {
   buildAdaptiveContext
 } = require('../services/adaptiveInterviewService');
 const { isRepeatedQuestion } = require('../services/questionSimilarityService');
+const { getFollowUpFocus } = require('../services/followUpQuestionService');
 const {
   loadConversationHistory,
   loadSessionSummary,
@@ -1253,57 +1254,6 @@ const evaluateWithAi = async ({ answer, question, ragContext = '' }) => {
   };
 };
 
-const getFollowUpFocus = ({ answer, question, evaluation }) => {
-  const text = `${question.questionText} ${answer}`.toLowerCase();
-
-  if (/binary\s*search|sorted|mid|left|right/.test(text)) {
-    return [{
-      prompt: 'You mentioned binary search. Walk me through the edge cases that can break a binary search implementation, and explain how you would avoid an infinite loop.',
-      keywords: ['edge', 'case', 'mid', 'overflow', 'left', 'right', 'loop', 'sorted', 'complexity']
-    }];
-  }
-
-  if (/complexity|time|space|big\s*o|o\(/.test(text)) {
-    return [{
-      prompt: 'You discussed complexity. Can you justify the time and space complexity, including best, average, and worst cases where they differ?',
-      keywords: ['time', 'space', 'best', 'average', 'worst', 'complexity', 'tradeoff']
-    }];
-  }
-
-  if (/example|application|real|scenario|system/.test(text)) {
-    return [{
-      prompt: 'Take the practical example you gave and explain what would change if the input size, concurrency, or failure cases increased significantly.',
-      keywords: ['scale', 'input', 'concurrency', 'failure', 'tradeoff', 'design']
-    }];
-  }
-
-  if (/deadlock|mutex|semaphore|thread|process/.test(text)) {
-    return [{
-      prompt: 'Let us go one level deeper: what edge case or failure mode would you watch for in this operating-system scenario, and how would you prevent it?',
-      keywords: ['deadlock', 'race', 'starvation', 'synchronization', 'prevention', 'edge']
-    }];
-  }
-
-  if (/index|transaction|join|normalization|sql|database/.test(text)) {
-    return [{
-      prompt: 'Suppose this database design is under heavy production traffic. What tradeoffs would you consider around consistency, indexing, and query performance?',
-      keywords: ['consistency', 'index', 'query', 'transaction', 'performance', 'tradeoff']
-    }];
-  }
-
-  const uncoveredPoint = evaluation?.missing_points?.[0] || evaluation?.improvements?.[0];
-  return [
-    ...(uncoveredPoint ? [{
-      prompt: `Your answer did not fully address "${uncoveredPoint}". Can you explain that point with a concrete example?`,
-      keywords: ['clarification', 'example', 'reasoning']
-    }] : []),
-    {
-      prompt: 'What edge case or tradeoff could change your approach, and how would you handle it?',
-      keywords: ['edge case', 'tradeoff', 'approach', 'reasoning']
-    }
-  ];
-};
-
 const generateAiFollowUp = async ({
   answer,
   question,
@@ -1362,8 +1312,10 @@ const buildFollowUpQuestion = async ({
   }
 
   if (!followUp) {
-    followUp = getFollowUpFocus({ answer, question, evaluation })
-      .find((candidate) => !isRepeatedQuestion(candidate.prompt, previousQuestions));
+    console.warn(isLlmConfigured()
+      ? 'AI model returned no usable non-repeating follow-up; using a subject-specific fallback.'
+      : 'AI model is not configured; using a subject-specific follow-up fallback.');
+    followUp = getFollowUpFocus({ question, evaluation, previousQuestions });
   }
 
   if (!followUp) return null;
